@@ -244,6 +244,7 @@ pub fn build_cli_arguments(
     fp: &FingerprintConfig,
     proxy_arg: Option<&str>,
     ext_dirs: &[PathBuf],
+    start_url: Option<&str>,
 ) -> Vec<String> {
     let lang_tag = primary_locale(&fp.language);
 
@@ -336,8 +337,8 @@ pub fn build_cli_arguments(
         args.push(format!("--load-extension={}", joined));
     }
 
-    // Fast initial page
-    args.push("about:blank".to_string());
+    // Startup URL (Aether Guardian IP & Fraud Analytics start page or about:blank)
+    args.push(start_url.unwrap_or("about:blank").to_string());
 
     args
 }

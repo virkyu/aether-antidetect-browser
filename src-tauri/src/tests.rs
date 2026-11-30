@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use crate::browser::guardian::compute_fraud_analytics;
     use crate::browser::shield::{deterministic_webgl_profile, generate_spoof_js, primary_locale};
     use crate::browser::{build_cli_arguments, detect_chromium_executable, ProcessManager};
     use crate::models::{FingerprintConfig, OsType, WebRtcPolicy};
@@ -20,11 +21,12 @@ mod tests {
         let user_data = PathBuf::from("C:\\Users\\Test\\.aether\\profiles\\p1\\data");
         let mut fp = FingerprintConfig::default();
         fp.language = "pl-PL,pl;q=0.9,en-US;q=0.8".to_string();
-        fp.webrtc_policy = WebRtcPolicy::Default; // Even if Default, proxy must enforce leak protection!
+        fp.webrtc_policy = WebRtcPolicy::Default;
         let port = 9333;
         let proxy_str = "http://127.0.0.1:41234";
+        let start_url = "http://127.0.0.1:50000/start?profileId=p1";
 
-        let args = build_cli_arguments(&user_data, port, &fp, Some(proxy_str), &[]);
+        let args = build_cli_arguments(&user_data, port, &fp, Some(proxy_str), &[], Some(start_url));
 
         assert!(args.iter().any(|a| a.starts_with("--user-data-dir=")));
         assert!(args.iter().any(|a| a == "--remote-debugging-port=9333"));
@@ -35,6 +37,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:41234"));
         assert!(args.iter().any(|a| a.contains("webrtc-ip-handling-policy=disable_non_proxied_udp")));
         assert!(!args.iter().any(|a| a == "--disable-webrtc"));
+        assert_eq!(args.last().unwrap(), start_url);
     }
 
     #[test]
@@ -51,6 +54,44 @@ mod tests {
         assert_eq!(js_a1, js_a2);
         assert_ne!(js_a1, js_b);
         assert!(js_a1.contains("\"webrtcMode\":\"scrub_local\""));
+    }
+
+    #[test]
+    fn test_fraud_analytics_scoring() {
+        let (clean_score, clean_risk, pl_ok, tz_ok, _) = compute_fraud_analytics(
+            "PL",
+            "Europe/Warsaw",
+            "Orange Polska",
+            "Orange",
+            "AS5617",
+            false,
+            false,
+            true,
+            true,
+            "PL",
+            "Europe/Warsaw",
+        );
+        assert!(pl_ok);
+        assert!(tz_ok);
+        assert_eq!(clean_risk, "clean");
+        assert!(clean_score < 20);
+
+        let (high_score, high_risk, match_ok, _, _) = compute_fraud_analytics(
+            "DE",
+            "Europe/Berlin",
+            "Hetzner Online GmbH",
+            "Hetzner",
+            "AS24940",
+            true,
+            true,
+            false,
+            true,
+            "PL",
+            "Europe/Warsaw",
+        );
+        assert!(!match_ok);
+        assert_eq!(high_risk, "high");
+        assert!(high_score >= 60);
     }
 
     #[test]

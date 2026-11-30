@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { invoke } from '@tauri-apps/api/core';
 import {
   DEFAULT_FINGERPRINT_RANDOMIZE_PREFS,
   loadFingerprintRandomizePrefs,
@@ -51,6 +52,11 @@ interface UIState {
     value: DefaultProfileSettings[K]
   ) => void;
   resetDefaultProfileSettings: () => void;
+  expectedCountry: string;
+  ipChangeGuardEnabled: boolean;
+  setExpectedCountry: (code: string) => void;
+  setIpChangeGuardEnabled: (enabled: boolean) => void;
+  syncGuardianToBackend: () => void;
 }
 
 const STORAGE_KEY = 'aether_ui_scale_v4';
@@ -239,4 +245,68 @@ export const useUIStore = create<UIState>((set) => ({
       saveDefaultProfileSettings(next);
       return { defaultProfileSettings: next };
     }),
+
+  expectedCountry: (() => {
+    try {
+      return localStorage.getItem('aether_expected_country') || 'PL';
+    } catch {
+      return 'PL';
+    }
+  })(),
+
+  ipChangeGuardEnabled: (() => {
+    try {
+      return localStorage.getItem('aether_ip_change_guard') !== 'false';
+    } catch {
+      return true;
+    }
+  })(),
+
+  setExpectedCountry: (code: string) =>
+    set((state) => {
+      const clean = (code || 'PL').trim().toUpperCase();
+      try {
+        localStorage.setItem('aether_expected_country', clean);
+      } catch {}
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+        invoke('update_guardian_settings', {
+          settings: {
+            expectedCountry: clean,
+            ipChangeGuardEnabled: state.ipChangeGuardEnabled,
+            checkIntervalSec: 12,
+          },
+        }).catch(() => {});
+      }
+      return { expectedCountry: clean };
+    }),
+
+  setIpChangeGuardEnabled: (enabled: boolean) =>
+    set((state) => {
+      try {
+        localStorage.setItem('aether_ip_change_guard', String(enabled));
+      } catch {}
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+        invoke('update_guardian_settings', {
+          settings: {
+            expectedCountry: state.expectedCountry,
+            ipChangeGuardEnabled: enabled,
+            checkIntervalSec: 12,
+          },
+        }).catch(() => {});
+      }
+      return { ipChangeGuardEnabled: enabled };
+    }),
+
+  syncGuardianToBackend: () => {
+    const { expectedCountry, ipChangeGuardEnabled } = useUIStore.getState();
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      invoke('update_guardian_settings', {
+        settings: {
+          expectedCountry,
+          ipChangeGuardEnabled,
+          checkIntervalSec: 12,
+        },
+      }).catch(() => {});
+    }
+  },
 }));

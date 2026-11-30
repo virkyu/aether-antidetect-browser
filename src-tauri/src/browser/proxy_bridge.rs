@@ -1,7 +1,9 @@
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, RwLock};
 
 #[derive(Debug, Clone)]
 pub enum UpstreamProxyType {
@@ -20,10 +22,22 @@ pub struct UpstreamProxyConfig {
 
 pub struct ProxyBridgeHandle {
     pub local_port: u16,
+    pub shared_cfg: Arc<RwLock<Option<UpstreamProxyConfig>>>,
+    pub epoch: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
 impl ProxyBridgeHandle {
+    pub async fn set_upstream(&self, cfg: Option<UpstreamProxyConfig>) {
+        let mut guard = self.shared_cfg.write().await;
+        *guard = cfg;
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn bump_epoch(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
     pub fn stop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
@@ -62,7 +76,9 @@ pub fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-pub async fn start_proxy_bridge(config: UpstreamProxyConfig) -> Result<ProxyBridgeHandle, String> {
+pub async fn start_proxy_bridge(
+    initial_config: Option<UpstreamProxyConfig>,
+) -> Result<ProxyBridgeHandle, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("Failed to bind local proxy bridge: {}", e))?;
@@ -71,7 +87,12 @@ pub async fn start_proxy_bridge(config: UpstreamProxyConfig) -> Result<ProxyBrid
         .map_err(|e| format!("Failed to read local proxy bridge port: {}", e))?
         .port();
 
+    let shared_cfg = Arc::new(RwLock::new(initial_config));
+    let epoch = Arc::new(AtomicU64::new(1));
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+
+    let cfg_clone = Arc::clone(&shared_cfg);
+    let epoch_clone = Arc::clone(&epoch);
 
     tokio::spawn(async move {
         loop {
@@ -83,9 +104,11 @@ pub async fn start_proxy_bridge(config: UpstreamProxyConfig) -> Result<ProxyBrid
                 accept_res = listener.accept() => {
                     match accept_res {
                         Ok((stream, _addr)) => {
-                            let cfg = config.clone();
+                            let cfg_snap = cfg_clone.read().await.clone();
+                            let conn_epoch = epoch_clone.load(Ordering::SeqCst);
+                            let epoch_ref = Arc::clone(&epoch_clone);
                             tokio::spawn(async move {
-                                if let Err(e) = handle_client_connection(stream, cfg).await {
+                                if let Err(e) = handle_client_connection(stream, cfg_snap, conn_epoch, epoch_ref).await {
                                     tracing::debug!("Proxy bridge connection closed: {}", e);
                                 }
                             });
@@ -102,6 +125,8 @@ pub async fn start_proxy_bridge(config: UpstreamProxyConfig) -> Result<ProxyBrid
 
     Ok(ProxyBridgeHandle {
         local_port,
+        shared_cfg,
+        epoch,
         shutdown_tx: Some(shutdown_tx),
     })
 }
@@ -170,7 +195,6 @@ pub fn parse_http_proxy_request(header_bytes: &[u8], header_end: usize) -> Resul
         });
     }
 
-    // Plain HTTP proxy request (e.g. GET http://example.com/path HTTP/1.1)
     if let Some(after_scheme) = target
         .strip_prefix("http://")
         .or_else(|| target.strip_prefix("HTTP://"))
@@ -186,7 +210,6 @@ pub fn parse_http_proxy_request(header_bytes: &[u8], header_end: usize) -> Resul
         });
     }
 
-    // Fallback to Host header
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("host") {
@@ -220,7 +243,6 @@ pub fn build_upstream_http_header(
 
     let mut out = String::with_capacity(raw_header.len() + 128);
 
-    // Request line
     let req_line = lines[0];
     if rewrite_absolute_uri_for_origin {
         let parts: Vec<&str> = req_line.splitn(3, ' ').collect();
@@ -277,7 +299,7 @@ pub fn build_upstream_http_header(
 
 pub fn build_socks5_connect_packet(host: &str, port: u16) -> Result<Vec<u8>, String> {
     let mut pkt = Vec::with_capacity(6 + host.len());
-    pkt.extend_from_slice(&[0x05, 0x01, 0x00]); // VER=5, CMD=CONNECT, RSV=0
+    pkt.extend_from_slice(&[0x05, 0x01, 0x00]);
 
     if let Ok(ip) = host.parse::<IpAddr>() {
         match ip {
@@ -295,7 +317,6 @@ pub fn build_socks5_connect_packet(host: &str, port: u16) -> Result<Vec<u8>, Str
         if host_bytes.len() > 255 {
             return Err("Hostname too long for SOCKS5".to_string());
         }
-        // ATYP=0x03 forces remote DNS resolution at the SOCKS5 server (zero local DNS leak)
         pkt.push(0x03);
         pkt.push(host_bytes.len() as u8);
         pkt.extend_from_slice(host_bytes);
@@ -314,12 +335,8 @@ async fn connect_socks5_upstream(
         .await
         .map_err(|e| format!("SOCKS5 connect to {}:{} failed: {}", cfg.host, cfg.port, e))?;
 
-    let has_auth = cfg
-        .username
-        .as_ref()
-        .is_some_and(|u| !u.is_empty());
+    let has_auth = cfg.username.as_ref().is_some_and(|u| !u.is_empty());
 
-    // 1. Greeting
     if has_auth {
         upstream
             .write_all(&[0x05, 0x02, 0x00, 0x02])
@@ -342,9 +359,8 @@ async fn connect_socks5_upstream(
         return Err("Invalid SOCKS5 server version response".to_string());
     }
 
-    // 2. RFC 1929 Auth if selected
     match method_resp[1] {
-        0x00 => {} // No auth required
+        0x00 => {}
         0x02 => {
             let user = cfg.username.as_deref().unwrap_or("");
             let pass = cfg.password.as_deref().unwrap_or("");
@@ -379,7 +395,6 @@ async fn connect_socks5_upstream(
         other => return Err(format!("Unsupported SOCKS5 auth method: {}", other)),
     }
 
-    // 3. CONNECT request with remote DNS resolution (ATYP=0x03 for domains)
     let connect_pkt = build_socks5_connect_packet(target_host, target_port)?;
     upstream
         .write_all(&connect_pkt)
@@ -398,7 +413,7 @@ async fn connect_socks5_upstream(
 
     match hdr[3] {
         0x01 => {
-            let mut tail = [0u8; 6]; // IPv4 (4) + port (2)
+            let mut tail = [0u8; 6];
             upstream.read_exact(&mut tail).await.map_err(|e| e.to_string())?;
         }
         0x03 => {
@@ -408,7 +423,7 @@ async fn connect_socks5_upstream(
             upstream.read_exact(&mut tail).await.map_err(|e| e.to_string())?;
         }
         0x04 => {
-            let mut tail = [0u8; 18]; // IPv6 (16) + port (2)
+            let mut tail = [0u8; 18];
             upstream.read_exact(&mut tail).await.map_err(|e| e.to_string())?;
         }
         other => return Err(format!("Invalid SOCKS5 reply ATYP: {}", other)),
@@ -419,13 +434,18 @@ async fn connect_socks5_upstream(
 
 async fn handle_client_connection(
     mut client: TcpStream,
-    cfg: UpstreamProxyConfig,
+    cfg_opt: Option<UpstreamProxyConfig>,
+    conn_epoch: u64,
+    epoch_ref: Arc<AtomicU64>,
 ) -> Result<(), String> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 2048];
     let header_end;
 
     loop {
+        if epoch_ref.load(Ordering::SeqCst) != conn_epoch {
+            return Err("Proxy bridge epoch rotated".to_string());
+        }
         let n = client
             .read(&mut tmp)
             .await
@@ -446,15 +466,18 @@ async fn handle_client_connection(
     let parsed = parse_http_proxy_request(&buf, header_end)?;
     let trailing = &buf[header_end..];
 
-    let mut upstream = match cfg.kind {
-        UpstreamProxyType::Socks5 => {
-            let mut stream =
-                connect_socks5_upstream(&cfg, &parsed.target_host, parsed.target_port).await?;
+    let mut upstream = match cfg_opt {
+        None => {
+            // Direct passthrough when profile has no proxy attached
+            let mut stream = TcpStream::connect((parsed.target_host.as_str(), parsed.target_port))
+                .await
+                .map_err(|e| format!("Direct connect failed: {}", e))?;
+
             if parsed.is_connect {
                 client
                     .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     .await
-                    .map_err(|e| format!("Failed writing 200 Connection Established: {}", e))?;
+                    .map_err(|e| e.to_string())?;
                 if !trailing.is_empty() {
                     stream.write_all(trailing).await.map_err(|e| e.to_string())?;
                 }
@@ -468,35 +491,72 @@ async fn handle_client_connection(
             }
             stream
         }
-        UpstreamProxyType::Http => {
-            let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port)
-                .parse()
-                .ok()
-                .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], cfg.port)));
-            let mut stream = if cfg.host.parse::<IpAddr>().is_ok() {
-                TcpStream::connect(addr).await
-            } else {
-                TcpStream::connect((cfg.host.as_str(), cfg.port)).await
+        Some(cfg) => match cfg.kind {
+            UpstreamProxyType::Socks5 => {
+                let mut stream =
+                    connect_socks5_upstream(&cfg, &parsed.target_host, parsed.target_port).await?;
+                if parsed.is_connect {
+                    client
+                        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        .await
+                        .map_err(|e| format!("Failed writing 200 Connection Established: {}", e))?;
+                    if !trailing.is_empty() {
+                        stream.write_all(trailing).await.map_err(|e| e.to_string())?;
+                    }
+                } else {
+                    let raw_hdr = std::str::from_utf8(&buf[..header_end]).unwrap_or("");
+                    let rewritten = build_upstream_http_header(raw_hdr, None, true);
+                    stream.write_all(&rewritten).await.map_err(|e| e.to_string())?;
+                    if !trailing.is_empty() {
+                        stream.write_all(trailing).await.map_err(|e| e.to_string())?;
+                    }
+                }
+                stream
             }
-            .map_err(|e| format!("HTTP proxy connect failed: {}", e))?;
+            UpstreamProxyType::Http => {
+                let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port)
+                    .parse()
+                    .ok()
+                    .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], cfg.port)));
+                let mut stream = if cfg.host.parse::<IpAddr>().is_ok() {
+                    TcpStream::connect(addr).await
+                } else {
+                    TcpStream::connect((cfg.host.as_str(), cfg.port)).await
+                }
+                .map_err(|e| format!("HTTP proxy connect failed: {}", e))?;
 
-            let auth_pair = cfg
-                .username
-                .as_deref()
-                .filter(|u| !u.is_empty())
-                .map(|u| (u, cfg.password.as_deref().unwrap_or("")));
+                let auth_pair = cfg
+                    .username
+                    .as_deref()
+                    .filter(|u| !u.is_empty())
+                    .map(|u| (u, cfg.password.as_deref().unwrap_or("")));
 
-            let raw_hdr = std::str::from_utf8(&buf[..header_end]).unwrap_or("");
-            let rewritten = build_upstream_http_header(raw_hdr, auth_pair, false);
-            stream.write_all(&rewritten).await.map_err(|e| e.to_string())?;
-            if !trailing.is_empty() {
-                stream.write_all(trailing).await.map_err(|e| e.to_string())?;
+                let raw_hdr = std::str::from_utf8(&buf[..header_end]).unwrap_or("");
+                let rewritten = build_upstream_http_header(raw_hdr, auth_pair, false);
+                stream.write_all(&rewritten).await.map_err(|e| e.to_string())?;
+                if !trailing.is_empty() {
+                    stream.write_all(trailing).await.map_err(|e| e.to_string())?;
+                }
+                stream
             }
-            stream
-        }
+        },
     };
 
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    // Abort active relay immediately if proxy is refreshed/switched
+    let mut poll_epoch = tokio::time::interval(std::time::Duration::from_millis(500));
+    loop {
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {
+                break;
+            }
+            _ = poll_epoch.tick() => {
+                if epoch_ref.load(Ordering::SeqCst) != conn_epoch {
+                    tracing::debug!("Closing stale proxy bridge tunnel due to proxy refresh/switch");
+                    break;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -540,7 +600,7 @@ mod tests {
         let pkt = build_socks5_connect_packet("whoer.net", 443).unwrap();
         assert_eq!(pkt[0], 0x05);
         assert_eq!(pkt[1], 0x01);
-        assert_eq!(pkt[3], 0x03); // Domain name (remote DNS)
+        assert_eq!(pkt[3], 0x03);
         assert_eq!(pkt[4], 9);
         assert_eq!(&pkt[5..14], b"whoer.net");
         assert_eq!(&pkt[14..16], &[0x01, 0xBB]);

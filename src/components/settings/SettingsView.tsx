@@ -56,6 +56,10 @@ export const SettingsView: React.FC = () => {
     defaultProfileSettings,
     updateDefaultProfileSetting,
     resetDefaultProfileSettings,
+    expectedCountry,
+    ipChangeGuardEnabled,
+    setExpectedCountry,
+    setIpChangeGuardEnabled,
   } = useUIStore();
   const { folders } = useFolderStore();
   const { proxies } = useProxyStore();
@@ -185,6 +189,69 @@ export const SettingsView: React.FC = () => {
 
   return (
     <div ref={containerRef} className="flex flex-col h-full overflow-y-auto p-6 max-w-4xl mx-auto space-y-6 bg-background">
+      {/* Aether IP Guardian & Startup Page */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <CardTitle className="text-xs font-semibold flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              {t.settings.guardianTitle}
+            </CardTitle>
+            <Badge variant="outline" className="font-mono text-xs px-2.5 py-0.5 text-emerald-400 border-emerald-500/30">
+              {expectedCountry === 'ALL' ? 'ANY' : expectedCountry}
+            </Badge>
+          </div>
+          <CardDescription className="text-[11px]">
+            {t.settings.guardianDesc}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            <div>
+              <label className="block text-[11px] font-medium text-muted-foreground mb-1.5">
+                {t.settings.guardianExpectedCountry}
+              </label>
+              <Select
+                value={expectedCountry}
+                onChange={(val) => setExpectedCountry(String(val))}
+                options={[
+                  { value: 'PL', label: '🇵🇱 Polska (PL)' },
+                  { value: 'DE', label: '🇩🇪 Niemcy (DE)' },
+                  { value: 'GB', label: '🇬🇧 Wielka Brytania (GB)' },
+                  { value: 'US', label: '🇺🇸 USA (US)' },
+                  { value: 'NL', label: '🇳🇱 Holandia (NL)' },
+                  { value: 'FR', label: '🇫🇷 Francja (FR)' },
+                  { value: 'CZ', label: '🇨🇿 Czechy (CZ)' },
+                  { value: 'ES', label: '🇪🇸 Hiszpania (ES)' },
+                  { value: 'IT', label: '🇮🇹 Włochy (IT)' },
+                  { value: 'UA', label: '🇺🇦 Ukraina (UA)' },
+                  { value: 'ALL', label: '🌍 Dowolny kraj (Wyłącz alert kraju)' },
+                ]}
+                triggerClassName="h-8.5 text-xs"
+              />
+              <span className="text-[11px] text-muted-foreground block mt-1.5">
+                {t.settings.guardianExpectedCountryDesc}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-card/60 gap-3">
+              <div className="space-y-0.5">
+                <span className="text-xs font-medium text-foreground block">
+                  {t.settings.guardianIpChangeGuard}
+                </span>
+                <span className="text-[11px] text-muted-foreground block leading-relaxed">
+                  {t.settings.guardianIpChangeGuardDesc}
+                </span>
+              </div>
+              <Switch
+                checked={ipChangeGuardEnabled}
+                onCheckedChange={setIpChangeGuardEnabled}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* App Updates & GitHub Release Checker */}
       <Card className={cn(updateInfo?.updateAvailable && 'border-primary/50 animate-glow-border')}>
         <CardHeader>

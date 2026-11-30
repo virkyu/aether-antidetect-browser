@@ -5,11 +5,15 @@ pub async fn test_proxy_connection(proxy: &Proxy) -> ProxyCheckResult {
     let scheme = match proxy.protocol {
         ProxyProtocol::Http => "http",
         ProxyProtocol::Https => "https",
-        ProxyProtocol::Socks5 => "socks5",
+        ProxyProtocol::Socks5 => "socks5h",
     };
 
     let proxy_url_str = if let (Some(u), Some(p)) = (&proxy.username, &proxy.password) {
-        format!("{}://{}:{}@{}:{}", scheme, u, p, proxy.host, proxy.port)
+        if !u.trim().is_empty() {
+            format!("{}://{}:{}@{}:{}", scheme, u.trim(), p.trim(), proxy.host, proxy.port)
+        } else {
+            format!("{}://{}:{}", scheme, proxy.host, proxy.port)
+        }
     } else {
         format!("{}://{}:{}", scheme, proxy.host, proxy.port)
     };
@@ -49,7 +53,38 @@ pub async fn test_proxy_connection(proxy: &Proxy) -> ProxyCheckResult {
     };
 
     let start = Instant::now();
-    // Test connectivity by checking exit IP
+    // Test connectivity + detect real exit country via ip-api.com (fallback to ipify)
+    if let Ok(resp) = client
+        .get("http://ip-api.com/json/?fields=status,country,countryCode,query")
+        .send()
+        .await
+    {
+        let latency_ms = start.elapsed().as_millis() as u64;
+        if resp.status().is_success() {
+            #[derive(serde::Deserialize)]
+            struct GeoResp {
+                status: String,
+                country: Option<String>,
+                #[serde(rename = "countryCode")]
+                country_code: Option<String>,
+                query: Option<String>,
+            }
+            if let Ok(geo) = resp.json::<GeoResp>().await {
+                if geo.status == "success" {
+                    return ProxyCheckResult {
+                        proxy_id: proxy.id.clone(),
+                        status: ProxyStatus::Active,
+                        latency_ms: Some(latency_ms),
+                        exit_ip: geo.query,
+                        country_code: geo.country_code,
+                        country_name: geo.country,
+                        error_message: None,
+                    };
+                }
+            }
+        }
+    }
+
     match client.get("https://api.ipify.org?format=json").send().await {
         Ok(resp) => {
             let latency_ms = start.elapsed().as_millis() as u64;

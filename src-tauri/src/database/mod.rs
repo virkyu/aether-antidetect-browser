@@ -47,6 +47,7 @@ pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
             port INTEGER NOT NULL,
             username TEXT,
             password TEXT,
+            rotation_url TEXT,
             status TEXT NOT NULL DEFAULT 'untested',
             latency_ms INTEGER,
             exit_ip TEXT,
@@ -57,6 +58,11 @@ pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
             tags TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS activity_logs (
@@ -73,6 +79,11 @@ pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
     )
     .execute(&pool)
     .await?;
+
+    // Non-destructive migration for existing databases
+    let _ = sqlx::query("ALTER TABLE proxies ADD COLUMN rotation_url TEXT;")
+        .execute(&pool)
+        .await;
 
     tracing::info!("SQLite database initialized successfully at {:?}", db_path);
     Ok(pool)

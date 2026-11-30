@@ -8,7 +8,7 @@ pub mod services;
 mod tests;
 
 use std::sync::Arc;
-use browser::ProcessManager;
+use browser::{guardian::GuardianService, ProcessManager};
 use database::init_db;
 use services::ProfileService;
 
@@ -25,7 +25,7 @@ pub fn run() {
             .with_max_level(tracing::Level::DEBUG)
             .init();
     } else {
-        tracing_subscriber::fmt::init();
+        tracing_subscriber::fmt().init();
     }
 
     tracing::info!("Initializing Aether Browser engine and storage...");
@@ -34,11 +34,18 @@ pub fn run() {
         init_db().await.expect("Failed to initialize SQLite database")
     });
 
-    let process_mgr = ProcessManager::new();
+    let guardian = tauri::async_runtime::block_on(async {
+        GuardianService::start(pool.clone())
+            .await
+            .expect("Failed to start Aether IP & Fraud Guardian server")
+    });
+
+    let process_mgr = ProcessManager::new(Some(Arc::clone(&guardian)));
     let profile_service = Arc::new(ProfileService::new(pool, process_mgr));
 
     tauri::Builder::default()
         .manage(profile_service)
+        .manage(guardian)
         .invoke_handler(tauri::generate_handler![
             commands::get_profiles,
             commands::create_profile,
@@ -58,6 +65,8 @@ pub fn run() {
             commands::check_proxy,
             commands::check_for_updates,
             commands::open_external_url,
+            commands::get_guardian_settings,
+            commands::update_guardian_settings,
         ])
         .setup(|_app| {
             tracing::info!("Aether Browser desktop workspace initialized.");

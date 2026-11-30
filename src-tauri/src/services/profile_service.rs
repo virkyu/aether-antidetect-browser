@@ -3,6 +3,7 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::browser::{
+    guardian::GuardianProxyMeta,
     proxy_bridge::{UpstreamProxyConfig, UpstreamProxyType},
     LaunchProxyMode, ProcessManager,
 };
@@ -357,6 +358,11 @@ impl ProfileService {
         let (pid, port) = if let Some(ref p) = selected_proxy {
             let auth_user = p.username.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let auth_pass = p.password.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let meta = GuardianProxyMeta {
+                proxy_id: p.id.clone(),
+                title: p.title.clone(),
+                rotation_url: p.rotation_url.clone(),
+            };
 
             match p.protocol {
                 ProxyProtocol::Http | ProxyProtocol::Socks5 => {
@@ -372,7 +378,12 @@ impl ProfileService {
                         password: auth_pass.map(str::to_string),
                     };
                     self.process_mgr
-                        .launch_profile(id, &profile.fingerprint, LaunchProxyMode::Bridge(cfg))
+                        .launch_profile(
+                            id,
+                            &profile.name,
+                            &profile.fingerprint,
+                            LaunchProxyMode::Bridge { cfg, meta },
+                        )
                         .await?
                 }
                 ProxyProtocol::Https => {
@@ -384,10 +395,12 @@ impl ProfileService {
                     self.process_mgr
                         .launch_profile(
                             id,
+                            &profile.name,
                             &profile.fingerprint,
                             LaunchProxyMode::HttpsDirect {
                                 proxy_url: &proxy_url,
                                 auth,
+                                meta,
                             },
                         )
                         .await?
@@ -395,7 +408,7 @@ impl ProfileService {
             }
         } else {
             self.process_mgr
-                .launch_profile(id, &profile.fingerprint, LaunchProxyMode::None)
+                .launch_profile(id, &profile.name, &profile.fingerprint, LaunchProxyMode::None)
                 .await?
         };
 
@@ -477,7 +490,7 @@ impl ProfileService {
     pub async fn get_proxies(&self) -> Result<Vec<Proxy>, String> {
         let rows = sqlx::query(
             r#"
-            SELECT id, title, protocol, host, port, username, password,
+            SELECT id, title, protocol, host, port, username, password, rotation_url,
                    status, latency_ms, exit_ip, country_code, country_name,
                    last_checked_at, error_message, tags, created_at, updated_at
             FROM proxies
@@ -502,6 +515,7 @@ impl ProfileService {
             let port: u16 = row.get::<i64, _>("port") as u16;
             let username: Option<String> = row.get("username");
             let password: Option<String> = row.get("password");
+            let rotation_url: Option<String> = row.get("rotation_url");
             let status_str: String = row.get("status");
             let status = match status_str.as_str() {
                 "active" => ProxyStatus::Active,
@@ -528,6 +542,7 @@ impl ProfileService {
                 port,
                 username,
                 password,
+                rotation_url,
                 status,
                 latency_ms,
                 exit_ip,
@@ -560,10 +575,10 @@ impl ProfileService {
         sqlx::query(
             r#"
             INSERT INTO proxies (
-                id, title, protocol, host, port, username, password,
+                id, title, protocol, host, port, username, password, rotation_url,
                 status, latency_ms, exit_ip, country_code, country_name,
                 last_checked_at, error_message, tags, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'untested', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'untested', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, ?)
             "#
         )
         .bind(&id)
@@ -573,6 +588,7 @@ impl ProfileService {
         .bind(input.port as i64)
         .bind(&input.username)
         .bind(&input.password)
+        .bind(&input.rotation_url)
         .bind(&tags_json)
         .bind(&now)
         .bind(&now)
@@ -588,6 +604,7 @@ impl ProfileService {
             port: input.port,
             username: input.username,
             password: input.password,
+            rotation_url: input.rotation_url,
             status: ProxyStatus::Untested,
             latency_ms: None,
             exit_ip: None,
@@ -665,6 +682,7 @@ impl ProfileService {
                     port,
                     username,
                     password,
+                    rotation_url: None,
                     tags: Some(vec!["imported".to_string()]),
                 }).await?;
 
@@ -707,12 +725,13 @@ impl ProfileService {
         };
 
         sqlx::query(
-            "UPDATE proxies SET status = ?, latency_ms = ?, exit_ip = ?, country_code = ?, error_message = ?, last_checked_at = ?, updated_at = ? WHERE id = ?"
+            "UPDATE proxies SET status = ?, latency_ms = ?, exit_ip = ?, country_code = ?, country_name = ?, error_message = ?, last_checked_at = ?, updated_at = ? WHERE id = ?"
         )
         .bind(status_str)
         .bind(result.latency_ms.map(|l| l as i64))
         .bind(&result.exit_ip)
         .bind(&result.country_code)
+        .bind(&result.country_name)
         .bind(&result.error_message)
         .bind(&now)
         .bind(&now)

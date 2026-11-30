@@ -1,17 +1,33 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::browser::shield::{extract_chrome_major, generate_spoof_js, primary_locale};
 use crate::models::{BrowserType, FingerprintConfig, OsType};
 
+#[derive(Clone)]
+pub struct CdpCommandSender {
+    tx: mpsc::UnboundedSender<String>,
+}
+
+impl CdpCommandSender {
+    pub fn open_tab(&self, url: &str) {
+        let _ = self.tx.send(url.to_string());
+    }
+}
+
 pub struct CdpSupervisorHandle {
     shutdown_tx: Option<oneshot::Sender<()>>,
+    pub cmd_sender: CdpCommandSender,
 }
 
 impl CdpSupervisorHandle {
+    pub fn open_tab(&self, url: &str) {
+        self.cmd_sender.open_tab(url);
+    }
+
     pub fn stop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
@@ -76,6 +92,7 @@ pub fn spawn_cdp_supervisor(
     proxy_active: bool,
 ) -> CdpSupervisorHandle {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let (open_tab_tx, mut open_tab_rx) = mpsc::unbounded_channel::<String>();
 
     tokio::spawn(async move {
         let client = match reqwest::Client::builder()
@@ -152,6 +169,17 @@ pub fn spawn_cdp_supervisor(
                     tracing::debug!("Shutting down CDP supervisor for profile {}", profile_id);
                     break;
                 }
+                Some(url) = open_tab_rx.recv() => {
+                    let create_cmd = make_cdp_cmd(
+                        &mut next_id,
+                        "Target.createTarget",
+                        json!({ "url": url }),
+                        None,
+                    );
+                    if ws_stream.send(Message::Text(create_cmd.into())).await.is_err() {
+                        break;
+                    }
+                }
                 frame = ws_stream.next() => {
                     let Some(Ok(msg)) = frame else {
                         break;
@@ -212,6 +240,7 @@ pub fn spawn_cdp_supervisor(
 
     CdpSupervisorHandle {
         shutdown_tx: Some(shutdown_tx),
+        cmd_sender: CdpCommandSender { tx: open_tab_tx },
     }
 }
 

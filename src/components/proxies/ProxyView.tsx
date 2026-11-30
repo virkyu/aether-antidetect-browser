@@ -64,6 +64,7 @@ export const ProxyView: React.FC = () => {
   const [port, setPort] = useState(8080);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rotationUrl, setRotationUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Bulk import state
@@ -146,12 +147,14 @@ export const ProxyView: React.FC = () => {
         port,
         username: username || undefined,
         password: password || undefined,
+        rotationUrl: rotationUrl.trim() || undefined,
       });
       closeModal();
       setTitle('');
       setHost('');
       setUsername('');
       setPassword('');
+      setRotationUrl('');
       setQuickModalPaste('');
       if (created && created.id) {
         checkProxy(created.id);
@@ -534,9 +537,14 @@ export const ProxyView: React.FC = () => {
                     </TableCell>
                     <TableCell className="px-4 py-3 font-mono text-xs text-foreground">
                       {proxy.exitIp ? (
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5">
                           <Globe className="w-3 h-3 text-muted-foreground" />
                           <span>{proxy.exitIp}</span>
+                          {proxy.countryCode && proxy.countryCode !== 'LOC' && (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
+                              {proxy.countryCode}
+                            </Badge>
+                          )}
                         </div>
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -666,6 +674,18 @@ export const ProxyView: React.FC = () => {
                 placeholder="••••"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-foreground mb-1.5">
+              IP Rotation / Refresh URL (Optional)
+            </label>
+            <Input
+              value={rotationUrl}
+              onChange={(e) => setRotationUrl(e.target.value)}
+              placeholder="https://api.proxyprovider.com/rotate?token=..."
+              className="font-mono text-xs"
+            />
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">

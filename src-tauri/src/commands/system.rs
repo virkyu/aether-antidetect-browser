@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
+use tauri::State;
+
+use crate::browser::guardian::{GuardianService, GuardianSettings};
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/virkyu/aether-antidetect-browser/releases/latest";
@@ -133,6 +137,21 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_guardian_settings(
+    guardian: State<'_, Arc<GuardianService>>,
+) -> Result<GuardianSettings, String> {
+    Ok(guardian.get_settings().await)
+}
+
+#[tauri::command]
+pub async fn update_guardian_settings(
+    settings: GuardianSettings,
+    guardian: State<'_, Arc<GuardianService>>,
+) -> Result<GuardianSettings, String> {
+    guardian.update_settings(settings).await
 }
 
 #[cfg(test)]

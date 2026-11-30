@@ -9,6 +9,7 @@ export interface Proxy {
   port: number;
   username?: string;
   password?: string;
+  rotationUrl?: string;
   status: ProxyStatus;
   latencyMs?: number;
   exitIp?: string;
@@ -28,6 +29,7 @@ export interface CreateProxyInput {
   port: number;
   username?: string;
   password?: string;
+  rotationUrl?: string;
   tags?: string[];
 }
 

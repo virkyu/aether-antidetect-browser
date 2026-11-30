@@ -586,16 +586,388 @@ pub async fn create_shield_extension(
     profile_id: &str,
     fp: &FingerprintConfig,
     proxy_active: bool,
+    guardian_port: Option<u16>,
 ) -> Result<PathBuf, String> {
     let ext_dir = profile_dir.join("aether_shield_ext");
     tokio::fs::create_dir_all(&ext_dir)
         .await
         .map_err(|e| format!("Failed to create shield extension directory: {}", e))?;
 
-    let manifest_json = r#"{
+    let spoof_js = generate_spoof_js(profile_id, fp, proxy_active);
+    tokio::fs::write(ext_dir.join("spoof.js"), spoof_js)
+        .await
+        .map_err(|e| format!("Failed to write shield spoof.js: {}", e))?;
+
+    if let Some(g_port) = guardian_port {
+        let manifest_json = r#"{
+  "manifest_version": 3,
+  "name": "Aether Fingerprint & IP Guardian",
+  "version": "1.0.5",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["spoof.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["guardian_overlay.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED",
+      "all_frames": false
+    }
+  ]
+}"#;
+
+        let guardian_base = format!("http://127.0.0.1:{}", g_port);
+        let pid_json = serde_json::to_string(profile_id).unwrap_or_else(|_| format!("\"{}\"", profile_id));
+        let base_json = serde_json::to_string(&guardian_base).unwrap_or_else(|_| format!("\"{}\"", guardian_base));
+
+        let background_js = format!(
+            r#"const GUARDIAN_BASE = {base};
+const PROFILE_ID = {pid};
+
+let latestState = {{ pendingChange: null, expectedCountry: 'PL', latestIp: null }};
+let openedAlertId = null;
+
+async function fetchIpState() {{
+  try {{
+    const res = await fetch(`${{GUARDIAN_BASE}}/api/ip-state?profileId=${{encodeURIComponent(PROFILE_ID)}}`, {{
+      cache: 'no-store'
+    }});
+    if (!res.ok) return latestState;
+    latestState = await res.json();
+    await syncTabsWithState();
+    return latestState;
+  }} catch (_) {{
+    return latestState;
+  }}
+}}
+
+async function ensureDetailsTabOpen(alertId) {{
+  const targetUrl = `${{GUARDIAN_BASE}}/ip-changed?profileId=${{encodeURIComponent(PROFILE_ID)}}`;
+  try {{
+    const tabs = await chrome.tabs.query({{}});
+    const existing = tabs.find((t) => t.url && t.url.includes('/ip-changed') && t.url.includes(PROFILE_ID));
+    if (existing) {{
+      if (openedAlertId !== alertId) {{
+        openedAlertId = alertId;
+        await chrome.tabs.update(existing.id, {{ active: true }});
+      }}
+      return;
+    }}
+    if (openedAlertId !== alertId) {{
+      openedAlertId = alertId;
+      await chrome.tabs.create({{ url: targetUrl, active: true }});
+    }}
+  }} catch (_) {{}}
+}}
+
+async function syncTabsWithState() {{
+  const pending = latestState && latestState.pendingChange;
+  const activeAlert = pending && !pending.confirmed ? pending : null;
+  if (activeAlert) {{
+    await ensureDetailsTabOpen(activeAlert.alertId);
+  }}
+  try {{
+    const tabs = await chrome.tabs.query({{}});
+    for (const tab of tabs) {{
+      if (!tab.id || !tab.url || !tab.url.startsWith('http')) continue;
+      if (tab.url.startsWith(GUARDIAN_BASE)) continue;
+      chrome.tabs.sendMessage(tab.id, {{
+        type: 'AETHER_IP_STATE_UPDATE',
+        state: latestState,
+        guardianBase: GUARDIAN_BASE,
+        profileId: PROFILE_ID
+      }}).catch(() => {{}});
+    }}
+  }} catch (_) {{}}
+}}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {{
+  if (!msg || !msg.type) return;
+
+  if (msg.type === 'GET_IP_STATE') {{
+    fetchIpState().then((st) => {{
+      sendResponse({{ state: st, guardianBase: GUARDIAN_BASE, profileId: PROFILE_ID }});
+    }});
+    return true;
+  }}
+
+  if (msg.type === 'CONFIRM_IP_CHANGE') {{
+    fetch(`${{GUARDIAN_BASE}}/api/confirm-ip-change?profileId=${{encodeURIComponent(PROFILE_ID)}}`, {{
+      method: 'POST'
+    }})
+      .then((r) => r.json())
+      .then(async (st) => {{
+        latestState = st;
+        await syncTabsWithState();
+        sendResponse({{ ok: true, state: st }});
+      }})
+      .catch(() => sendResponse({{ ok: false }}));
+    return true;
+  }}
+
+  if (msg.type === 'REFRESH_PROXY') {{
+    fetch(`${{GUARDIAN_BASE}}/api/refresh-proxy?profileId=${{encodeURIComponent(PROFILE_ID)}}`, {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{}})
+    }})
+      .then((r) => r.json())
+      .then(async () => {{
+        await fetchIpState();
+        sendResponse({{ ok: true, state: latestState }});
+      }})
+      .catch(() => sendResponse({{ ok: false }}));
+    return true;
+  }}
+
+  if (msg.type === 'OPEN_DETAILS_TAB') {{
+    const targetUrl = `${{GUARDIAN_BASE}}/ip-changed?profileId=${{encodeURIComponent(PROFILE_ID)}}`;
+    chrome.tabs.query({{}}).then(async (tabs) => {{
+      const existing = tabs.find((t) => t.url && t.url.includes('/ip-changed'));
+      if (existing) {{
+        await chrome.tabs.update(existing.id, {{ active: true }});
+      }} else {{
+        await chrome.tabs.create({{ url: targetUrl, active: true }});
+      }}
+      sendResponse({{ ok: true }});
+    }});
+    return true;
+  }}
+}});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {{
+  if (changeInfo.status === 'loading' || changeInfo.status === 'complete') {{
+    if (tab && tab.url && tab.url.startsWith('http') && !tab.url.startsWith(GUARDIAN_BASE)) {{
+      fetchIpState().then(() => {{
+        chrome.tabs.sendMessage(tabId, {{
+          type: 'AETHER_IP_STATE_UPDATE',
+          state: latestState,
+          guardianBase: GUARDIAN_BASE,
+          profileId: PROFILE_ID
+        }}).catch(() => {{}});
+      }});
+    }}
+  }}
+}});
+
+setInterval(fetchIpState, 2000);
+fetchIpState();
+"#,
+            base = base_json,
+            pid = pid_json
+        );
+
+        let guardian_overlay_js = format!(
+            r#"(() => {{
+  'use strict';
+  if (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') return;
+
+  const HOST_ID = '__aether_ip_change_guard_host__';
+  let currentAlertId = null;
+
+  function removeGuard() {{
+    const existing = document.getElementById(HOST_ID);
+    if (existing) existing.remove();
+    currentAlertId = null;
+  }}
+
+  function escapeHtml(str) {{
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }}
+
+  function renderGuard(alert) {{
+    if (!alert || alert.confirmed) {{
+      removeGuard();
+      return;
+    }}
+    if (currentAlertId === alert.alertId && document.getElementById(HOST_ID)) {{
+      return;
+    }}
+    currentAlertId = alert.alertId;
+    removeGuard();
+    currentAlertId = alert.alertId;
+
+    const mount = () => {{
+      if (document.getElementById(HOST_ID)) return;
+      const rootParent = document.documentElement || document.body;
+      if (!rootParent) return;
+
+      const host = document.createElement('div');
+      host.id = HOST_ID;
+      host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:block;';
+      const shadow = host.attachShadow({{ mode: 'closed' }});
+
+      const oldIp = alert.oldReport?.ip || '?';
+      const oldCountry = alert.oldReport?.countryCode || '??';
+      const oldScore = alert.oldReport?.fraudScore ?? 0;
+      const newIp = alert.newReport?.ip || '?';
+      const newCountry = alert.newReport?.countryCode || '??';
+      const newScore = alert.newReport?.fraudScore ?? 0;
+      const newIsp = alert.newReport?.isp || alert.newReport?.org || 'Nieznany dostawca';
+      const isProxyFlag = alert.newReport?.isProxy || alert.newReport?.isHosting;
+
+      shadow.innerHTML = `
+        <style>
+          * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+          .backdrop {{
+            position: fixed; inset: 0;
+            background: rgba(5, 5, 7, 0.86);
+            backdrop-filter: blur(8px);
+            display: flex; align-items: center; justify-content: center;
+            padding: 20px;
+          }}
+          .card {{
+            width: 100%; max-width: 520px;
+            background: #101012;
+            border: 1px solid rgba(245, 158, 11, 0.55);
+            box-shadow: 0 25px 60px rgba(0,0,0,0.75), 0 0 30px rgba(245,158,11,0.18);
+            border-radius: 16px;
+            padding: 22px;
+            color: #f4f4f5;
+          }}
+          .hdr {{ display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }}
+          .icon {{
+            width: 40px; height: 40px; border-radius: 10px;
+            background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245,158,11,0.4);
+            display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;
+          }}
+          .title {{ font-size: 16px; font-weight: 800; color: #fff; margin: 0; }}
+          .sub {{ font-size: 12px; color: #a1a1aa; margin: 3px 0 0; }}
+          .diff {{
+            display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center;
+            background: #16161a; border: 1px solid #24242b; border-radius: 12px; padding: 12px; margin: 14px 0;
+          }}
+          .box-label {{ font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #71717a; font-weight: 700; }}
+          .ip {{ font-family: ui-monospace, monospace; font-size: 13px; font-weight: 700; color: #fff; margin-top: 3px; }}
+          .meta {{ font-size: 11px; color: #a1a1aa; margin-top: 2px; }}
+          .arrow {{ font-size: 18px; color: #f59e0b; font-weight: 900; }}
+          .score-pill {{
+            display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-top: 4px;
+            background: ${{newScore >= 55 ? 'rgba(239,68,68,0.18)' : newScore >= 30 ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.18)'}};
+            color: ${{newScore >= 55 ? '#f87171' : newScore >= 30 ? '#fbbf24' : '#34d399'}};
+          }}
+          .question {{ font-size: 13px; font-weight: 600; color: #e4e4e7; margin: 12px 0 14px; line-height: 1.45; }}
+          .actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+          button {{
+            border: 0; border-radius: 9px; padding: 10px 14px; font-size: 12.5px; font-weight: 700;
+            cursor: pointer; transition: transform 0.12s ease, opacity 0.15s ease;
+          }}
+          button:active {{ transform: scale(0.96); }}
+          .btn-confirm {{ background: #10b981; color: #042f2e; flex: 1; }}
+          .btn-confirm:hover {{ opacity: 0.92; }}
+          .btn-details {{ background: #27272a; color: #f4f4f5; border: 1px solid #3f3f46; }}
+          .btn-refresh {{ background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.4); }}
+        </style>
+        <div class="backdrop">
+          <div class="card">
+            <div class="hdr">
+              <div class="icon">⚠️</div>
+              <div>
+                <h2 class="title">Wykryto zmianę IP proxy!</h2>
+                <p class="sub">Aether otworzył nową kartę ze szczegółami Fraud Analytics.</p>
+              </div>
+            </div>
+            <div class="diff">
+              <div>
+                <div class="box-label">Poprzednie IP</div>
+                <div class="ip">${{escapeHtml(oldIp)}}</div>
+                <div class="meta">Kraj: ${{escapeHtml(oldCountry)}} • Score: ${{oldScore}}/100</div>
+              </div>
+              <div class="arrow">➜</div>
+              <div>
+                <div class="box-label">Nowe IP</div>
+                <div class="ip">${{escapeHtml(newIp)}}</div>
+                <div class="meta">Kraj: ${{escapeHtml(newCountry)}} • ${{escapeHtml(newIsp)}}</div>
+                <span class="score-pill">Fraud Score: ${{newScore}}/100 ${{isProxyFlag ? '• Proxy/DC' : ''}}</span>
+              </div>
+            </div>
+            <p class="question">Czy chcesz przejść dalej na tej stronie z nowym adresem IP?</p>
+            <div class="actions">
+              <button id="aether-confirm-btn" class="btn-confirm">✅ Tak, przejdź dalej</button>
+              <button id="aether-details-btn" class="btn-details">📊 Karta Fraud Analytics</button>
+              <button id="aether-refresh-btn" class="btn-refresh">🔄 Odśwież Proxy</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      shadow.getElementById('aether-confirm-btn').addEventListener('click', () => {{
+        chrome.runtime.sendMessage({{ type: 'CONFIRM_IP_CHANGE' }}, () => {{
+          removeGuard();
+        }});
+      }});
+      shadow.getElementById('aether-details-btn').addEventListener('click', () => {{
+        chrome.runtime.sendMessage({{ type: 'OPEN_DETAILS_TAB' }});
+      }});
+      shadow.getElementById('aether-refresh-btn').addEventListener('click', (e) => {{
+        e.target.textContent = '⏳ Odświeżanie...';
+        chrome.runtime.sendMessage({{ type: 'REFRESH_PROXY' }}, () => {{
+          removeGuard();
+        }});
+      }});
+
+      rootParent.appendChild(host);
+    }};
+
+    if (document.documentElement) {{
+      mount();
+    }} else {{
+      window.addEventListener('DOMContentLoaded', mount, {{ once: true }});
+    }}
+  }}
+
+  function handleState(state) {{
+    const pending = state && state.pendingChange;
+    if (pending && !pending.confirmed) {{
+      renderGuard(pending);
+    }} else {{
+      removeGuard();
+    }}
+  }}
+
+  chrome.runtime.onMessage.addListener((msg) => {{
+    if (msg && msg.type === 'AETHER_IP_STATE_UPDATE') {{
+      handleState(msg.state);
+    }}
+  }});
+
+  try {{
+    chrome.runtime.sendMessage({{ type: 'GET_IP_STATE' }}, (resp) => {{
+      if (chrome.runtime.lastError) return;
+      if (resp && resp.state) handleState(resp.state);
+    }});
+  }} catch (_) {{}}
+}})();"#,
+        );
+
+        tokio::fs::write(ext_dir.join("manifest.json"), manifest_json)
+            .await
+            .map_err(|e| format!("Failed to write shield manifest.json: {}", e))?;
+        tokio::fs::write(ext_dir.join("background.js"), background_js)
+            .await
+            .map_err(|e| format!("Failed to write shield background.js: {}", e))?;
+        tokio::fs::write(ext_dir.join("guardian_overlay.js"), guardian_overlay_js)
+            .await
+            .map_err(|e| format!("Failed to write shield guardian_overlay.js: {}", e))?;
+    } else {
+        let manifest_json = r#"{
   "manifest_version": 3,
   "name": "Aether Fingerprint Shield",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
@@ -606,16 +978,10 @@ pub async fn create_shield_extension(
     }
   ]
 }"#;
-
-    let spoof_js = generate_spoof_js(profile_id, fp, proxy_active);
-
-    tokio::fs::write(ext_dir.join("manifest.json"), manifest_json)
-        .await
-        .map_err(|e| format!("Failed to write shield manifest.json: {}", e))?;
-
-    tokio::fs::write(ext_dir.join("spoof.js"), spoof_js)
-        .await
-        .map_err(|e| format!("Failed to write shield spoof.js: {}", e))?;
+        tokio::fs::write(ext_dir.join("manifest.json"), manifest_json)
+            .await
+            .map_err(|e| format!("Failed to write shield manifest.json: {}", e))?;
+    }
 
     Ok(ext_dir)
 }

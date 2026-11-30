@@ -11,6 +11,7 @@ import { SettingsView } from './components/settings/SettingsView';
 import { ActivityView } from './components/settings/ActivityView';
 import { useProfileStore } from './stores/profileStore';
 import { useProxyStore } from './stores/proxyStore';
+import { useUIStore } from './stores/uiStore';
 import { Puzzle } from 'lucide-react';
 
 export function App() {
@@ -22,6 +23,7 @@ export function App() {
     // Attempt loading initial data from Tauri backend
     loadProfiles().catch((err) => console.log('Tauri IPC init loadProfiles:', err));
     loadProxies().catch((err) => console.log('Tauri IPC init loadProxies:', err));
+    useUIStore.getState().syncGuardianToBackend();
   }, [loadProfiles, loadProxies]);
 
   return (

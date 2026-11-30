@@ -10,16 +10,21 @@ use crate::browser::cdp::{spawn_cdp_supervisor, CdpSupervisorHandle};
 use crate::browser::fingerprint::{
     build_cli_arguments, create_proxy_auth_extension, detect_chromium_executable,
 };
+use crate::browser::guardian::{GuardianProxyMeta, GuardianService};
 use crate::browser::proxy_bridge::{start_proxy_bridge, ProxyBridgeHandle, UpstreamProxyConfig};
 use crate::browser::shield::create_shield_extension;
 use crate::models::{FingerprintConfig, WebRtcPolicy};
 
 pub enum LaunchProxyMode<'a> {
     None,
-    Bridge(UpstreamProxyConfig),
+    Bridge {
+        cfg: UpstreamProxyConfig,
+        meta: GuardianProxyMeta,
+    },
     HttpsDirect {
         proxy_url: &'a str,
         auth: Option<(&'a str, &'a str)>,
+        meta: GuardianProxyMeta,
     },
 }
 
@@ -36,12 +41,14 @@ pub struct ActiveSession {
 #[derive(Clone)]
 pub struct ProcessManager {
     sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
+    guardian: Option<Arc<GuardianService>>,
 }
 
 impl ProcessManager {
-    pub fn new() -> Self {
+    pub fn new(guardian: Option<Arc<GuardianService>>) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            guardian,
         }
     }
 
@@ -59,6 +66,7 @@ impl ProcessManager {
     pub async fn launch_profile(
         &self,
         profile_id: &str,
+        profile_name: &str,
         fp: &FingerprintConfig,
         proxy_mode: LaunchProxyMode<'_>,
     ) -> Result<(u32, u16), String> {
@@ -72,6 +80,9 @@ impl ProcessManager {
                         bridge.stop();
                     }
                     dead.cdp_supervisor.stop();
+                    if let Some(ref g) = self.guardian {
+                        g.unregister_session(profile_id).await;
+                    }
                 }
             } else {
                 return Err("Profile is already running".to_string());
@@ -139,20 +150,14 @@ impl ProcessManager {
             });
         }
 
-        prefs_data["dns_over_https"] = serde_json::json!({
-            "mode": "off"
-        });
-        prefs_data["net"] = serde_json::json!({
-            "network_prediction_options": 2
-        });
+        prefs_data["dns_over_https"] = serde_json::json!({ "mode": "off" });
+        prefs_data["net"] = serde_json::json!({ "network_prediction_options": 2 });
         prefs_data["enable_do_not_track"] = serde_json::json!(fp.do_not_track);
 
         if let Some(intl) = prefs_data.get_mut("intl").and_then(|v| v.as_object_mut()) {
             intl.insert("accept_languages".to_string(), serde_json::json!(fp.language));
         } else {
-            prefs_data["intl"] = serde_json::json!({
-                "accept_languages": fp.language
-            });
+            prefs_data["intl"] = serde_json::json!({ "accept_languages": fp.language });
         }
 
         if let Some(prof) = prefs_data.get_mut("profile").and_then(|v| v.as_object_mut()) {
@@ -182,25 +187,27 @@ impl ProcessManager {
             "p3a": { "enabled": false },
             "wallet": { "enabled": false }
         });
-        prefs_data["safebrowsing"] = serde_json::json!({
-            "enabled": false
-        });
+        prefs_data["safebrowsing"] = serde_json::json!({ "enabled": false });
 
         if let Ok(serialized) = serde_json::to_string_pretty(&prefs_data) {
             let _ = tokio::fs::write(&prefs_file, serialized).await;
         }
 
-        // Setup proxy bridge (for HTTP & SOCKS5 with zero auth/DNS leaks) or HTTPS direct fallback
+        // Start local proxy bridge so proxies can also be rotated or hot-swapped live inside the browser
         let mut bridge_handle: Option<ProxyBridgeHandle> = None;
         let mut ext_dirs: Vec<PathBuf> = Vec::new();
         let proxy_arg_str: Option<String>;
+        let proxy_meta_opt: Option<GuardianProxyMeta>;
 
         match proxy_mode {
             LaunchProxyMode::None => {
-                proxy_arg_str = None;
+                let handle = start_proxy_bridge(None).await?;
+                proxy_arg_str = Some(format!("http://127.0.0.1:{}", handle.local_port));
+                bridge_handle = Some(handle);
+                proxy_meta_opt = None;
             }
-            LaunchProxyMode::Bridge(cfg) => {
-                let handle = start_proxy_bridge(cfg).await?;
+            LaunchProxyMode::Bridge { cfg, meta } => {
+                let handle = start_proxy_bridge(Some(cfg)).await?;
                 proxy_arg_str = Some(format!("http://127.0.0.1:{}", handle.local_port));
                 tracing::info!(
                     "Started leak-proof local proxy bridge on 127.0.0.1:{} for profile {}",
@@ -208,25 +215,39 @@ impl ProcessManager {
                     profile_id
                 );
                 bridge_handle = Some(handle);
+                proxy_meta_opt = Some(meta);
             }
-            LaunchProxyMode::HttpsDirect { proxy_url, auth } => {
+            LaunchProxyMode::HttpsDirect { proxy_url, auth, meta } => {
                 proxy_arg_str = Some(proxy_url.to_string());
                 if let Some((u, p)) = auth {
                     if let Ok(ext) = create_proxy_auth_extension(&profile_dir, u, p).await {
                         ext_dirs.push(ext);
                     }
                 }
+                proxy_meta_opt = Some(meta);
             }
         }
 
-        // Always generate MV3 Aether Fingerprint Shield extension
-        match create_shield_extension(&profile_dir, profile_id, fp, has_proxy).await {
+        let guardian_port = self.guardian.as_ref().map(|g| g.port);
+
+        // Always generate MV3 Aether Fingerprint & IP Guardian Shield extension
+        match create_shield_extension(&profile_dir, profile_id, fp, has_proxy, guardian_port).await {
             Ok(shield_ext) => ext_dirs.push(shield_ext),
             Err(e) => tracing::warn!("Could not write MV3 shield extension (CDP fallback still active): {}", e),
         }
 
+        let start_url_string = guardian_port
+            .map(|gp| format!("http://127.0.0.1:{}/start?profileId={}", gp, profile_id));
+
         let port = Self::find_free_port()?;
-        let args = build_cli_arguments(&data_dir, port, fp, proxy_arg_str.as_deref(), &ext_dirs);
+        let args = build_cli_arguments(
+            &data_dir,
+            port,
+            fp,
+            proxy_arg_str.as_deref(),
+            &ext_dirs,
+            start_url_string.as_deref(),
+        );
 
         tracing::info!(
             "Spawning browser executable {:?} with data dir {:?} on port {}",
@@ -257,6 +278,22 @@ impl ProcessManager {
             has_proxy,
         );
 
+        if let Some(ref guardian) = self.guardian {
+            let shared_cfg = bridge_handle.as_ref().map(|b| Arc::clone(&b.shared_cfg));
+            let epoch = bridge_handle.as_ref().map(|b| Arc::clone(&b.epoch));
+            guardian
+                .register_session(
+                    profile_id.to_string(),
+                    profile_name.to_string(),
+                    fp.clone(),
+                    shared_cfg,
+                    epoch,
+                    cdp_supervisor.cmd_sender.clone(),
+                    proxy_meta_opt,
+                )
+                .await;
+        }
+
         let session = ActiveSession {
             pid,
             port,
@@ -282,6 +319,9 @@ impl ProcessManager {
             if let Some(ref mut bridge) = session.proxy_bridge {
                 bridge.stop();
             }
+            if let Some(ref g) = self.guardian {
+                g.unregister_session(profile_id).await;
+            }
 
             let _ = session.child.kill().await;
 
@@ -302,6 +342,9 @@ impl ProcessManager {
                     dead.cdp_supervisor.stop();
                     if let Some(ref mut bridge) = dead.proxy_bridge {
                         bridge.stop();
+                    }
+                    if let Some(ref g) = self.guardian {
+                        g.unregister_session(profile_id).await;
                     }
                     let _ = std::fs::remove_file(dead.profile_dir.join(".lock"));
                 }

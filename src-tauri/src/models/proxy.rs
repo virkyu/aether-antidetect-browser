@@ -39,6 +39,7 @@ pub struct Proxy {
     pub port: u16,
     pub username: Option<String>,
     pub password: Option<String>,
+    pub rotation_url: Option<String>,
     pub status: ProxyStatus,
     pub latency_ms: Option<u64>,
     pub exit_ip: Option<String>,
@@ -51,8 +52,8 @@ pub struct Proxy {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct CreateProxyInput {
     pub title: Option<String>,
     pub protocol: ProxyProtocol,
@@ -60,6 +61,7 @@ pub struct CreateProxyInput {
     pub port: u16,
     pub username: Option<String>,
     pub password: Option<String>,
+    pub rotation_url: Option<String>,
     pub tags: Option<Vec<String>>,
 }
 
