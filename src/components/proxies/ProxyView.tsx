@@ -11,6 +11,8 @@ import {
   Zap,
   Globe,
   ClipboardPaste,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -70,6 +72,13 @@ export const ProxyView: React.FC = () => {
   // Bulk import state
   const [bulkText, setBulkText] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'failed' | null>(null);
+  const [copiedIpId, setCopiedIpId] = useState<string | null>(null);
+
+  const handleCopyExitIp = (proxyId: string, ip: string) => {
+    navigator.clipboard.writeText(ip);
+    setCopiedIpId(proxyId);
+    setTimeout(() => setCopiedIpId((curr) => (curr === proxyId ? null : curr)), 1600);
+  };
 
   // Quick Add handler (from toolbar input)
   const handleQuickAdd = async (e?: React.FormEvent) => {
@@ -538,8 +547,20 @@ export const ProxyView: React.FC = () => {
                     <TableCell className="px-4 py-3 font-mono text-xs text-foreground">
                       {proxy.exitIp ? (
                         <div className="flex items-center gap-1.5">
-                          <Globe className="w-3 h-3 text-muted-foreground" />
-                          <span>{proxy.exitIp}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyExitIp(proxy.id, proxy.exitIp!)}
+                            className="inline-flex items-center gap-1.5 hover:text-primary transition-colors cursor-pointer group"
+                            title="Copy Exit IP"
+                          >
+                            <Globe className="w-3 h-3 text-muted-foreground group-hover:text-primary" />
+                            <span>{proxy.exitIp}</span>
+                            {copiedIpId === proxy.id ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity" />
+                            )}
+                          </button>
                           {proxy.countryCode && proxy.countryCode !== 'LOC' && (
                             <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
                               {proxy.countryCode}

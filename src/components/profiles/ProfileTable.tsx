@@ -143,6 +143,20 @@ export const ProfileTable: React.FC = () => {
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const emptyHeroRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Global Ctrl+K / Cmd+K shortcut to focus profile search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Selected single profile view
   const activeDetailProfile = useMemo(() => {
@@ -616,10 +630,17 @@ export const ProfileTable: React.FC = () => {
       <div className="px-5 sm:px-6 py-2.5 border-b border-border bg-card/60 flex items-center justify-between gap-3 shrink-0 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap flex-1 min-w-0">
           <Input
+            ref={searchInputRef}
             icon={<Search className="w-3.5 h-3.5 text-muted-foreground" />}
             placeholder={t.profiles.searchPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                setSearchQuery('');
+                e.currentTarget.blur();
+              }
+            }}
             className="w-52 sm:w-64 h-8 text-xs"
           />
 
