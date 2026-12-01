@@ -9,7 +9,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{oneshot, Mutex, RwLock};
@@ -17,7 +16,7 @@ use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
 use crate::browser::cdp::CdpCommandSender;
-use crate::browser::proxy_bridge::{UpstreamProxyConfig, UpstreamProxyType};
+use crate::browser::proxy_bridge::{ProxyEpoch, UpstreamProxyConfig, UpstreamProxyType};
 use crate::models::{FingerprintConfig, Proxy, ProxyProtocol, ProxyStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,7 +130,7 @@ pub struct GuardianSession {
     pub profile_name: String,
     pub fp: FingerprintConfig,
     pub shared_cfg: Option<Arc<RwLock<Option<UpstreamProxyConfig>>>>,
-    pub epoch: Option<Arc<AtomicU64>>,
+    pub epoch: Option<Arc<ProxyEpoch>>,
     pub cdp_sender: CdpCommandSender,
     pub proxy_meta: Option<GuardianProxyMeta>,
     pub baseline_ip: Option<IpCheckReport>,
@@ -198,7 +197,7 @@ impl GuardianService {
         profile_name: String,
         fp: FingerprintConfig,
         shared_cfg: Option<Arc<RwLock<Option<UpstreamProxyConfig>>>>,
-        epoch: Option<Arc<AtomicU64>>,
+        epoch: Option<Arc<ProxyEpoch>>,
         cdp_sender: CdpCommandSender,
         proxy_meta: Option<GuardianProxyMeta>,
     ) {
@@ -658,6 +657,7 @@ fn build_reqwest_client_for_upstream(
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
+        .pool_idle_timeout(Duration::from_secs(15))
         .user_agent("Aether-Guardian/1.0.7");
 
     if let Some(cfg) = upstream {
@@ -1209,7 +1209,7 @@ async fn handle_api_refresh_proxy(
 
     // Drop any cached connections in local proxy bridge so next request gets fresh IP
     if let Some(ref ep) = epoch_opt {
-        ep.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ep.bump();
     }
 
     let upstream_opt = match &shared_cfg_opt {
@@ -2688,8 +2688,14 @@ fn render_start_html(
       try {{
         const res = await fetch('/api/check?profileId=' + encodeURIComponent(PROFILE_ID));
         const report = await res.json();
+        if (!res.ok || !report || typeof report.ip === 'undefined') {{
+          throw new Error((report && report.error) || ('HTTP ' + res.status));
+        }}
         renderReport(report);
         await loadIpHistory();
+      }} catch (err) {{
+        document.getElementById('ip-addr').textContent = 'Błąd sprawdzania';
+        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Nie udało się pobrać raportu');
       }} finally {{
         btn.disabled = false;
         btn.innerHTML = ICON_ACTIVITY + '<span>Sprawdź IP</span>';
@@ -2708,8 +2714,14 @@ fn render_start_html(
           body: JSON.stringify(newProxyId ? {{ newProxyId }} : {{}})
         }});
         const report = await res.json();
+        if (!res.ok || !report || typeof report.ip === 'undefined') {{
+          throw new Error((report && report.error) || ('HTTP ' + res.status));
+        }}
         renderReport(report);
         await Promise.all([loadProxiesDropdown(), loadIpHistory()]);
+      }} catch (err) {{
+        document.getElementById('ip-addr').textContent = 'Błąd proxy';
+        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Nie udało się odświeżyć proxy');
       }} finally {{
         btn.disabled = false;
         btn.innerHTML = ICON_REFRESH + '<span>Odśwież Proxy</span>';
