@@ -658,7 +658,7 @@ fn build_reqwest_client_for_upstream(
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
-        .user_agent("Aether-Guardian/1.0.6");
+        .user_agent("Aether-Guardian/1.0.7");
 
     if let Some(cfg) = upstream {
         let scheme = match cfg.kind {
@@ -2420,7 +2420,7 @@ fn render_start_html(
         <a class="ext-link" href="https://pixelscan.net/" target="_blank" rel="noreferrer">pixelscan <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
         <a class="ext-link" href="https://abrahamjuliot.github.io/creepjs/" target="_blank" rel="noreferrer">creepjs <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
       </div>
-      <span class="section-note">AETHER GUARDIAN v1.0.6</span>
+      <span class="section-note">AETHER GUARDIAN v1.0.7</span>
     </footer>
   </div>
 
