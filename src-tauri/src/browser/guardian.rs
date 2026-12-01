@@ -223,6 +223,13 @@ impl GuardianService {
         });
     }
 
+    pub async fn set_cdp_sender(&self, profile_id: &str, cdp_sender: CdpCommandSender) {
+        let mut map = self.sessions.lock().await;
+        if let Some(sess) = map.get_mut(profile_id) {
+            sess.cdp_sender = cdp_sender;
+        }
+    }
+
     pub async fn unregister_session(&self, profile_id: &str) {
         let mut map = self.sessions.lock().await;
         if let Some(mut sess) = map.remove(profile_id) {
@@ -379,24 +386,21 @@ fn build_reqwest_client_for_upstream(
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
-        .user_agent("Aether-Guardian/1.0.5");
+        .user_agent("Aether-Guardian/1.0.6");
 
     if let Some(cfg) = upstream {
         let scheme = match cfg.kind {
             UpstreamProxyType::Socks5 => "socks5h",
             UpstreamProxyType::Http => "http",
         };
-        let proxy_url = if let (Some(u), Some(p)) = (&cfg.username, &cfg.password) {
-            if !u.is_empty() {
-                format!("{}://{}:{}@{}:{}", scheme, u, p, cfg.host, cfg.port)
-            } else {
-                format!("{}://{}:{}", scheme, cfg.host, cfg.port)
-            }
-        } else {
-            format!("{}://{}:{}", scheme, cfg.host, cfg.port)
-        };
-        let p = reqwest::Proxy::all(&proxy_url)
+        let proxy_url = format!("{}://{}:{}", scheme, cfg.host, cfg.port);
+        let mut p = reqwest::Proxy::all(&proxy_url)
             .map_err(|e| format!("Invalid proxy config: {}", e))?;
+        if let (Some(u), Some(pw)) = (&cfg.username, &cfg.password) {
+            if !u.is_empty() {
+                p = p.basic_auth(u, pw);
+            }
+        }
         builder = builder.proxy(p);
     } else {
         builder = builder.no_proxy();

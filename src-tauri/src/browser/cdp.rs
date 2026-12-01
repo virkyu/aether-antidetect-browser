@@ -13,6 +13,11 @@ pub struct CdpCommandSender {
 }
 
 impl CdpCommandSender {
+    pub fn placeholder() -> Self {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        Self { tx }
+    }
+
     pub fn open_tab(&self, url: &str) {
         let _ = self.tx.send(url.to_string());
     }
@@ -90,6 +95,7 @@ pub fn spawn_cdp_supervisor(
     profile_id: String,
     fp: FingerprintConfig,
     proxy_active: bool,
+    start_url: Option<String>,
 ) -> CdpSupervisorHandle {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
     let (open_tab_tx, mut open_tab_rx) = mpsc::unbounded_channel::<String>();
@@ -162,6 +168,7 @@ pub fn spawn_cdp_supervisor(
         }
 
         let get_targets_id = 3;
+        let mut startup_navigated = false;
 
         loop {
             tokio::select! {
@@ -228,6 +235,33 @@ pub fn spawn_cdp_supervisor(
                                 for c in cmds {
                                     if ws_stream.send(Message::Text(c.into())).await.is_err() {
                                         return;
+                                    }
+                                }
+
+                                // Fallback: if Chromium opened its initial tab on about:blank or newtab, navigate it to Guardian Start Page
+                                if !startup_navigated {
+                                    if let Some(ref s_url) = start_url {
+                                        let tab_url = val
+                                            .pointer("/params/targetInfo/url")
+                                            .and_then(|u| u.as_str())
+                                            .unwrap_or("");
+                                        if tab_url.is_empty()
+                                            || tab_url == "about:blank"
+                                            || tab_url.starts_with("chrome://newtab")
+                                            || tab_url.starts_with("chrome://new-tab-page")
+                                            || tab_url.starts_with("edge://newtab")
+                                        {
+                                            startup_navigated = true;
+                                            let nav = make_cdp_cmd(
+                                                &mut next_id,
+                                                "Page.navigate",
+                                                json!({ "url": s_url }),
+                                                Some(sid),
+                                            );
+                                            let _ = ws_stream.send(Message::Text(nav.into())).await;
+                                        } else if tab_url.starts_with("http://127.0.0.1") {
+                                            startup_navigated = true;
+                                        }
                                     }
                                 }
                             }

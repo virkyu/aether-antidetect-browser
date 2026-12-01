@@ -338,6 +338,7 @@ pub fn build_cli_arguments(
     }
 
     // Startup URL (Aether Guardian IP & Fraud Analytics start page or about:blank)
+    args.push("--new-window".to_string());
     args.push(start_url.unwrap_or("about:blank").to_string());
 
     args

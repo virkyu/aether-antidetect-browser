@@ -6,7 +6,7 @@ use std::time::Instant;
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
-use crate::browser::cdp::{spawn_cdp_supervisor, CdpSupervisorHandle};
+use crate::browser::cdp::{spawn_cdp_supervisor, CdpCommandSender, CdpSupervisorHandle};
 use crate::browser::fingerprint::{
     build_cli_arguments, create_proxy_auth_extension, detect_chromium_executable,
 };
@@ -118,6 +118,9 @@ impl ProcessManager {
         }
 
         let has_proxy = !matches!(proxy_mode, LaunchProxyMode::None);
+        let guardian_port = self.guardian.as_ref().map(|g| g.port);
+        let start_url_string = guardian_port
+            .map(|gp| format!("http://127.0.0.1:{}/start?profileId={}", gp, profile_id));
 
         // Pre-configure Chromium / Brave Default Preferences safely
         let default_dir = data_dir.join("Default");
@@ -189,6 +192,16 @@ impl ProcessManager {
         });
         prefs_data["safebrowsing"] = serde_json::json!({ "enabled": false });
 
+        // Force Aether Guardian Startup Page on every browser launch (even for existing profiles)
+        if let Some(ref su) = start_url_string {
+            prefs_data["homepage"] = serde_json::json!(su);
+            prefs_data["homepage_is_newtabpage"] = serde_json::json!(false);
+            prefs_data["session"] = serde_json::json!({
+                "restore_on_startup": 4,
+                "startup_urls": [su]
+            });
+        }
+
         if let Ok(serialized) = serde_json::to_string_pretty(&prefs_data) {
             let _ = tokio::fs::write(&prefs_file, serialized).await;
         }
@@ -228,16 +241,11 @@ impl ProcessManager {
             }
         }
 
-        let guardian_port = self.guardian.as_ref().map(|g| g.port);
-
         // Always generate MV3 Aether Fingerprint & IP Guardian Shield extension
         match create_shield_extension(&profile_dir, profile_id, fp, has_proxy, guardian_port).await {
             Ok(shield_ext) => ext_dirs.push(shield_ext),
             Err(e) => tracing::warn!("Could not write MV3 shield extension (CDP fallback still active): {}", e),
         }
-
-        let start_url_string = guardian_port
-            .map(|gp| format!("http://127.0.0.1:{}/start?profileId={}", gp, profile_id));
 
         let port = Self::find_free_port()?;
         let args = build_cli_arguments(
@@ -255,6 +263,23 @@ impl ProcessManager {
             data_dir,
             port
         );
+
+        // Register Guardian session BEFORE spawning browser so /start is ready from millisecond 0
+        if let Some(ref guardian) = self.guardian {
+            let shared_cfg = bridge_handle.as_ref().map(|b| Arc::clone(&b.shared_cfg));
+            let epoch = bridge_handle.as_ref().map(|b| Arc::clone(&b.epoch));
+            guardian
+                .register_session(
+                    profile_id.to_string(),
+                    profile_name.to_string(),
+                    fp.clone(),
+                    shared_cfg,
+                    epoch,
+                    CdpCommandSender::placeholder(),
+                    proxy_meta_opt,
+                )
+                .await;
+        }
 
         let mut cmd = tokio::process::Command::new(&exe_path);
         cmd.args(&args)
@@ -276,21 +301,12 @@ impl ProcessManager {
             profile_id.to_string(),
             fp.clone(),
             has_proxy,
+            start_url_string,
         );
 
         if let Some(ref guardian) = self.guardian {
-            let shared_cfg = bridge_handle.as_ref().map(|b| Arc::clone(&b.shared_cfg));
-            let epoch = bridge_handle.as_ref().map(|b| Arc::clone(&b.epoch));
             guardian
-                .register_session(
-                    profile_id.to_string(),
-                    profile_name.to_string(),
-                    fp.clone(),
-                    shared_cfg,
-                    epoch,
-                    cdp_supervisor.cmd_sender.clone(),
-                    proxy_meta_opt,
-                )
+                .set_cdp_sender(profile_id, cdp_supervisor.cmd_sender.clone())
                 .await;
         }
 
