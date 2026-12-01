@@ -75,6 +75,33 @@ pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
             details TEXT,
             status TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS guardian_ip_history (
+            id TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL,
+            profile_name TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            country_code TEXT NOT NULL,
+            country_name TEXT NOT NULL,
+            city TEXT NOT NULL,
+            isp TEXT NOT NULL,
+            fraud_score INTEGER NOT NULL,
+            risk_level TEXT NOT NULL,
+            is_proxy INTEGER NOT NULL DEFAULT 0,
+            is_hosting INTEGER NOT NULL DEFAULT 0,
+            is_mobile INTEGER NOT NULL DEFAULT 0,
+            proxy_used INTEGER NOT NULL DEFAULT 0,
+            proxy_id TEXT,
+            proxy_title TEXT NOT NULL,
+            source TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_guardian_ip_history_checked_at
+            ON guardian_ip_history (checked_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_guardian_ip_history_profile
+            ON guardian_ip_history (profile_id, checked_at DESC);
         "#
     )
     .execute(&pool)

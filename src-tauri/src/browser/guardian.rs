@@ -95,6 +95,30 @@ pub struct IpStateResponse {
     pub latest_ip: Option<IpCheckReport>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpHistoryEntry {
+    pub id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub ip: String,
+    pub country_code: String,
+    pub country_name: String,
+    pub city: String,
+    pub isp: String,
+    pub fraud_score: i32,
+    pub risk_level: String,
+    pub is_proxy: bool,
+    pub is_hosting: bool,
+    pub is_mobile: bool,
+    pub proxy_used: bool,
+    pub proxy_id: Option<String>,
+    pub proxy_title: String,
+    pub source: String,
+    pub checked_at: String,
+    pub seen_count: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct GuardianProxyMeta {
     pub proxy_id: String,
@@ -126,6 +150,7 @@ pub struct GuardianService {
 
 impl GuardianService {
     pub async fn start(pool: SqlitePool) -> Result<Arc<Self>, String> {
+        let _ = ensure_ip_history_table(&pool).await;
         let initial_settings = load_guardian_settings_from_db(&pool).await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -150,6 +175,8 @@ impl GuardianService {
             .route("/api/refresh-proxy", post(handle_api_refresh_proxy))
             .route("/api/proxies", get(handle_api_proxies))
             .route("/api/ip-state", get(handle_api_ip_state))
+            .route("/api/ip-history", get(handle_api_ip_history))
+            .route("/api/ip-history/clear", post(handle_api_ip_history_clear))
             .route("/api/confirm-ip-change", post(handle_api_confirm_ip_change))
             .route("/api/simulate-ip-change", post(handle_api_simulate_ip_change))
             .layer(CorsLayer::permissive())
@@ -297,12 +324,13 @@ impl GuardianService {
 
         // IP has changed! Fetch full Fraud Analytics report BEFORE prompting
         let settings = self.settings.read().await.clone();
-        let (fp, proxy_meta, cdp_sender) = {
+        let (profile_name, fp, proxy_meta, cdp_sender) = {
             let map = self.sessions.lock().await;
             let Some(sess) = map.get(profile_id) else {
                 return;
             };
             (
+                sess.profile_name.clone(),
                 sess.fp.clone(),
                 sess.proxy_meta.clone(),
                 sess.cdp_sender.clone(),
@@ -328,9 +356,20 @@ impl GuardianService {
         {
             let mut map = self.sessions.lock().await;
             if let Some(sess) = map.get_mut(profile_id) {
-                sess.latest_ip = Some(new_report);
+                sess.latest_ip = Some(new_report.clone());
                 sess.pending_change = Some(alert);
             }
+        }
+
+        if new_report.error.is_none() {
+            let _ = record_ip_history_entry(
+                &self.pool,
+                profile_id,
+                &profile_name,
+                &new_report,
+                "auto-change",
+            )
+            .await;
         }
 
         // Immediately open the new /ip-changed Fraud Analytics tab via CDP
@@ -377,6 +416,239 @@ async fn save_guardian_settings_to_db(
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn ensure_ip_history_table(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS guardian_ip_history (
+            id TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL,
+            profile_name TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            country_code TEXT NOT NULL,
+            country_name TEXT NOT NULL,
+            city TEXT NOT NULL,
+            isp TEXT NOT NULL,
+            fraud_score INTEGER NOT NULL,
+            risk_level TEXT NOT NULL,
+            is_proxy INTEGER NOT NULL DEFAULT 0,
+            is_hosting INTEGER NOT NULL DEFAULT 0,
+            is_mobile INTEGER NOT NULL DEFAULT 0,
+            proxy_used INTEGER NOT NULL DEFAULT 0,
+            proxy_id TEXT,
+            proxy_title TEXT NOT NULL,
+            source TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_guardian_ip_history_checked_at
+            ON guardian_ip_history (checked_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_guardian_ip_history_profile
+            ON guardian_ip_history (profile_id, checked_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn record_ip_history_entry(
+    pool: &SqlitePool,
+    profile_id: &str,
+    profile_name: &str,
+    report: &IpCheckReport,
+    source: &str,
+) -> Result<(), String> {
+    let ip_trimmed = report.ip.trim();
+    if report.error.is_some()
+        || ip_trimmed.is_empty()
+        || ip_trimmed == "Offline / Timeout"
+        || ip_trimmed == "Unknown"
+    {
+        return Ok(());
+    }
+
+    ensure_ip_history_table(pool).await?;
+
+    let checked_at = if report.checked_at.trim().is_empty() {
+        Utc::now().to_rfc3339()
+    } else {
+        report.checked_at.clone()
+    };
+    let clean_profile_name = if profile_name.trim().is_empty() {
+        profile_id
+    } else {
+        profile_name
+    };
+
+    // Deduplicate consecutive identical IP + proxy checks for the same profile
+    if let Ok(Some(last_row)) = sqlx::query(
+        "SELECT id, ip, proxy_title FROM guardian_ip_history WHERE profile_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(profile_id)
+    .fetch_optional(pool)
+    .await
+    {
+        let last_id: String = last_row.get("id");
+        let last_ip: String = last_row.get("ip");
+        let last_proxy_title: String = last_row.get("proxy_title");
+        if last_ip == ip_trimmed && last_proxy_title == report.proxy_title {
+            sqlx::query(
+                r#"
+                UPDATE guardian_ip_history
+                SET profile_name = ?,
+                    country_code = ?,
+                    country_name = ?,
+                    city = ?,
+                    isp = ?,
+                    fraud_score = ?,
+                    risk_level = ?,
+                    is_proxy = ?,
+                    is_hosting = ?,
+                    is_mobile = ?,
+                    proxy_used = ?,
+                    proxy_id = ?,
+                    source = ?,
+                    checked_at = ?
+                WHERE id = ?
+                "#,
+            )
+            .bind(clean_profile_name)
+            .bind(&report.country_code)
+            .bind(&report.country_name)
+            .bind(&report.city)
+            .bind(if !report.isp.is_empty() { &report.isp } else { &report.org })
+            .bind(report.fraud_score)
+            .bind(&report.risk_level)
+            .bind(if report.is_proxy { 1 } else { 0 })
+            .bind(if report.is_hosting { 1 } else { 0 })
+            .bind(if report.is_mobile { 1 } else { 0 })
+            .bind(if report.proxy_used { 1 } else { 0 })
+            .bind(&report.proxy_id)
+            .bind(source)
+            .bind(&checked_at)
+            .bind(&last_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO guardian_ip_history (
+            id, profile_id, profile_name, ip, country_code, country_name, city, isp,
+            fraud_score, risk_level, is_proxy, is_hosting, is_mobile, proxy_used,
+            proxy_id, proxy_title, source, checked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(profile_id)
+    .bind(clean_profile_name)
+    .bind(ip_trimmed)
+    .bind(&report.country_code)
+    .bind(&report.country_name)
+    .bind(&report.city)
+    .bind(if !report.isp.is_empty() { &report.isp } else { &report.org })
+    .bind(report.fraud_score)
+    .bind(&report.risk_level)
+    .bind(if report.is_proxy { 1 } else { 0 })
+    .bind(if report.is_hosting { 1 } else { 0 })
+    .bind(if report.is_mobile { 1 } else { 0 })
+    .bind(if report.proxy_used { 1 } else { 0 })
+    .bind(&report.proxy_id)
+    .bind(&report.proxy_title)
+    .bind(source)
+    .bind(&checked_at)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // Cap stored rows at 500 most recent entries
+    let _ = sqlx::query(
+        "DELETE FROM guardian_ip_history WHERE id NOT IN (SELECT id FROM guardian_ip_history ORDER BY checked_at DESC, rowid DESC LIMIT 500)",
+    )
+    .execute(pool)
+    .await;
+
+    Ok(())
+}
+
+pub async fn load_ip_history_from_db(
+    pool: &SqlitePool,
+    profile_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<IpHistoryEntry>, String> {
+    ensure_ip_history_table(pool).await?;
+    let capped_limit = limit.clamp(1, 200);
+
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            g1.id, g1.profile_id, g1.profile_name, g1.ip, g1.country_code, g1.country_name,
+            g1.city, g1.isp, g1.fraud_score, g1.risk_level, g1.is_proxy, g1.is_hosting,
+            g1.is_mobile, g1.proxy_used, g1.proxy_id, g1.proxy_title, g1.source, g1.checked_at,
+            (SELECT COUNT(*) FROM guardian_ip_history g2 WHERE g2.ip = g1.ip) AS seen_count
+        FROM guardian_ip_history g1
+        WHERE (? IS NULL OR g1.profile_id = ?)
+        ORDER BY g1.checked_at DESC, g1.rowid DESC
+        LIMIT ?
+        "#,
+    )
+    .bind(profile_id)
+    .bind(profile_id)
+    .bind(capped_limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| IpHistoryEntry {
+            id: row.get("id"),
+            profile_id: row.get("profile_id"),
+            profile_name: row.get("profile_name"),
+            ip: row.get("ip"),
+            country_code: row.get("country_code"),
+            country_name: row.get("country_name"),
+            city: row.get("city"),
+            isp: row.get("isp"),
+            fraud_score: row.get("fraud_score"),
+            risk_level: row.get("risk_level"),
+            is_proxy: row.get::<i64, _>("is_proxy") != 0,
+            is_hosting: row.get::<i64, _>("is_hosting") != 0,
+            is_mobile: row.get::<i64, _>("is_mobile") != 0,
+            proxy_used: row.get::<i64, _>("proxy_used") != 0,
+            proxy_id: row.get("proxy_id"),
+            proxy_title: row.get("proxy_title"),
+            source: row.get("source"),
+            checked_at: row.get("checked_at"),
+            seen_count: row.get("seen_count"),
+        })
+        .collect())
+}
+
+pub async fn clear_ip_history_in_db(
+    pool: &SqlitePool,
+    profile_id: Option<&str>,
+) -> Result<(), String> {
+    ensure_ip_history_table(pool).await?;
+    if let Some(pid) = profile_id {
+        sqlx::query("DELETE FROM guardian_ip_history WHERE profile_id = ?")
+            .bind(pid)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        sqlx::query("DELETE FROM guardian_ip_history")
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -820,7 +1092,7 @@ async fn handle_api_check(
     Query(q): Query<ProfileQuery>,
 ) -> impl IntoResponse {
     let settings = svc.settings.read().await.clone();
-    let (upstream_opt, proxy_meta, fp) = {
+    let (upstream_opt, proxy_meta, fp, profile_name) = {
         let map = svc.sessions.lock().await;
         let Some(sess) = map.get(&q.profile_id) else {
             return (
@@ -833,7 +1105,12 @@ async fn handle_api_check(
             Some(arc_cfg) => arc_cfg.read().await.clone(),
             None => None,
         };
-        (upstream, sess.proxy_meta.clone(), sess.fp.clone())
+        (
+            upstream,
+            sess.proxy_meta.clone(),
+            sess.fp.clone(),
+            sess.profile_name.clone(),
+        )
     };
 
     let report = inspect_ip_and_fraud(upstream_opt.as_ref(), proxy_meta.as_ref(), &fp, &settings).await;
@@ -848,6 +1125,10 @@ async fn handle_api_check(
         }
     }
 
+    if report.error.is_none() {
+        let _ = record_ip_history_entry(&svc.pool, &q.profile_id, &profile_name, &report, "check").await;
+    }
+
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap())).into_response()
 }
 
@@ -859,7 +1140,7 @@ async fn handle_api_refresh_proxy(
     let req_body = body.map(|b| b.0).unwrap_or_default();
 
     // Mark refreshing so background monitor doesn't raise a false alert mid-rotation
-    let (shared_cfg_opt, epoch_opt, mut proxy_meta, fp) = {
+    let (shared_cfg_opt, epoch_opt, mut proxy_meta, fp, profile_name) = {
         let mut map = svc.sessions.lock().await;
         let Some(sess) = map.get_mut(&q.profile_id) else {
             return (
@@ -874,6 +1155,7 @@ async fn handle_api_refresh_proxy(
             sess.epoch.clone(),
             sess.proxy_meta.clone(),
             sess.fp.clone(),
+            sess.profile_name.clone(),
         )
     };
 
@@ -950,6 +1232,10 @@ async fn handle_api_refresh_proxy(
         }
     }
 
+    if report.error.is_none() {
+        let _ = record_ip_history_entry(&svc.pool, &q.profile_id, &profile_name, &report, "refresh").await;
+    }
+
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap())).into_response()
 }
 
@@ -1002,6 +1288,55 @@ async fn handle_api_ip_state(
             latest_ip: None,
         })
         .into_response()
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct IpHistoryQuery {
+    profile_id: Option<String>,
+    scope: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn handle_api_ip_history(
+    State(svc): State<Arc<GuardianService>>,
+    Query(q): Query<IpHistoryQuery>,
+) -> impl IntoResponse {
+    let filter_profile = match q.scope.as_deref() {
+        Some("profile") => q.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
+        _ => None,
+    };
+    let limit = q.limit.unwrap_or(30);
+    match load_ip_history_from_db(&svc.pool, filter_profile, limit).await {
+        Ok(entries) => Json(serde_json::json!({
+            "entries": entries,
+            "scope": if filter_profile.is_some() { "profile" } else { "all" }
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_api_ip_history_clear(
+    State(svc): State<Arc<GuardianService>>,
+    Query(q): Query<IpHistoryQuery>,
+) -> impl IntoResponse {
+    let filter_profile = match q.scope.as_deref() {
+        Some("profile") => q.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
+        _ => None,
+    };
+    match clear_ip_history_in_db(&svc.pool, filter_profile).await {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 
@@ -1680,6 +2015,186 @@ fn render_start_html(
       border-color: var(--fg);
     }}
 
+    /* Recent IP History List */
+    .btn-sm {{
+      height: 28px;
+      padding: 0 10px;
+      font-size: 11.5px;
+      border-radius: 6px;
+    }}
+    .history-tools {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }}
+    .seg-control {{
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      background: var(--bg);
+      overflow: hidden;
+    }}
+    .seg-btn {{
+      height: 26px;
+      padding: 0 10px;
+      border: 0;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }}
+    .seg-btn + .seg-btn {{
+      border-left: 1px solid var(--border-strong);
+    }}
+    .seg-btn:hover {{
+      color: var(--fg);
+    }}
+    .seg-btn.active {{
+      background: var(--surface-2);
+      color: var(--fg);
+      font-weight: 600;
+    }}
+    .history-list {{
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-y: auto;
+      max-height: 320px;
+      background: var(--bg);
+    }}
+    .history-list::-webkit-scrollbar {{
+      width: 6px;
+    }}
+    .history-list::-webkit-scrollbar-track {{
+      background: var(--bg);
+    }}
+    .history-list::-webkit-scrollbar-thumb {{
+      background: #262626;
+      border-radius: 3px;
+    }}
+    .hist-row {{
+      display: grid;
+      grid-template-columns: minmax(200px, 1.35fr) minmax(130px, 0.9fr) minmax(180px, 1.25fr) auto;
+      align-items: center;
+      gap: 14px;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      transition: background-color 0.12s ease;
+    }}
+    .hist-row:last-child {{ border-bottom: 0; }}
+    .hist-row:hover {{ background: var(--surface); }}
+    .hist-row.is-current {{ background: var(--surface); }}
+    @media (max-width: 780px) {{
+      .hist-row {{
+        grid-template-columns: 1fr auto;
+        gap: 8px 12px;
+      }}
+      .hist-col-meta {{
+        grid-column: 1 / -1;
+      }}
+    }}
+    .hist-ip-wrap {{
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }}
+    .hist-ip {{
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+    }}
+    .hist-copy {{
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }}
+    .hist-copy svg.lucide {{
+      width: 12px;
+      height: 12px;
+    }}
+    .hist-copy:hover {{
+      color: var(--fg);
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }}
+    .hist-badge {{
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }}
+    .hist-badge.solid {{
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }}
+    .hist-cell {{
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }}
+    .hist-main {{
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .hist-sub {{
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--fg-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .hist-right {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: flex-end;
+      flex-shrink: 0;
+    }}
+    .hist-time {{
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }}
+    .hist-empty {{
+      padding: 20px 14px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--fg-muted);
+      font-family: var(--mono);
+    }}
+
     /* Footer Shortcuts */
     .footer-links {{
       display: flex;
@@ -1874,6 +2389,29 @@ fn render_start_html(
       </div>
     </section>
 
+    <section class="section" id="history-section">
+      <div class="section-head">
+        <div class="section-title">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+          <span>Ostatnie adresy IP</span>
+          <span class="tag" id="history-count">0</span>
+        </div>
+        <div class="history-tools">
+          <div class="seg-control" role="tablist">
+            <button type="button" class="seg-btn active" id="hist-scope-all" onclick="setHistoryScope('all')">Wszystkie profile</button>
+            <button type="button" class="seg-btn" id="hist-scope-profile" onclick="setHistoryScope('profile')">Ten profil</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-clear-history" onclick="clearIpHistory()" title="Wyczyść zapisaną historię IP">
+            <svg class="lucide" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+            <span>Wyczyść</span>
+          </button>
+        </div>
+      </div>
+      <div class="history-list" id="history-list">
+        <div class="hist-empty">Ładowanie historii IP...</div>
+      </div>
+    </section>
+
     <footer class="footer-links">
       <div class="link-group">
         <a class="ext-link" href="https://whoer.net/" target="_blank" rel="noreferrer">whoer.net <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
@@ -1889,6 +2427,12 @@ fn render_start_html(
   <script>
     const PROFILE_ID = {pid_json};
     let latestIpString = '';
+    let historyScope = 'all';
+    try {{
+      const savedScope = localStorage.getItem('aether_ip_hist_scope');
+      if (savedScope === 'profile' || savedScope === 'all') historyScope = savedScope;
+    }} catch (_) {{}}
+    let historyEntries = [];
 
     const ICON_REFRESH = '<svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
     const ICON_REFRESH_SPIN = '<svg class="lucide spin" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
@@ -1901,12 +2445,137 @@ fn render_start_html(
       return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     }}
 
+    function formatHistTime(isoStr) {{
+      if (!isoStr) return '—';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '—';
+      const now = new Date();
+      const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      if (sameDay) {{
+        return d.toLocaleTimeString('pl-PL', {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }});
+      }}
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const hm = d.toLocaleTimeString('pl-PL', {{ hour: '2-digit', minute: '2-digit' }});
+      return day + '.' + month + ' ' + hm;
+    }}
+
     function copyCurrentIp() {{
       if (!latestIpString || latestIpString === 'Offline / Timeout') return;
       navigator.clipboard.writeText(latestIpString);
       const btn = document.getElementById('btn-copy-ip');
       btn.innerHTML = ICON_CHECK;
       setTimeout(() => {{ btn.innerHTML = ICON_COPY; }}, 1400);
+    }}
+
+    function copyHistoryIp(idx, btn) {{
+      const entry = historyEntries[idx];
+      if (!entry || !entry.ip) return;
+      navigator.clipboard.writeText(entry.ip);
+      btn.innerHTML = ICON_CHECK;
+      setTimeout(() => {{ btn.innerHTML = ICON_COPY; }}, 1400);
+    }}
+
+    function updateScopeButtons() {{
+      const allBtn = document.getElementById('hist-scope-all');
+      const profBtn = document.getElementById('hist-scope-profile');
+      if (allBtn && profBtn) {{
+        allBtn.classList.toggle('active', historyScope === 'all');
+        profBtn.classList.toggle('active', historyScope === 'profile');
+      }}
+    }}
+
+    function setHistoryScope(scope) {{
+      historyScope = scope === 'profile' ? 'profile' : 'all';
+      try {{ localStorage.setItem('aether_ip_hist_scope', historyScope); }} catch (_) {{}}
+      updateScopeButtons();
+      loadIpHistory();
+    }}
+
+    function renderHistoryList() {{
+      const container = document.getElementById('history-list');
+      const countEl = document.getElementById('history-count');
+      if (countEl) countEl.textContent = String(historyEntries.length);
+
+      if (!historyEntries.length) {{
+        container.innerHTML = '<div class="hist-empty">Brak zapisanych adresów IP w historii.</div>';
+        return;
+      }}
+
+      container.innerHTML = historyEntries.map((e, idx) => {{
+        const isCurrent = latestIpString && e.ip === latestIpString && idx === 0 && e.profileId === PROFILE_ID;
+        const isSameIpNow = !isCurrent && latestIpString && e.ip === latestIpString;
+        const score = Math.max(0, Math.min(100, Number(e.fraudScore || 0)));
+        const scoreCls = score >= 55 ? 'hist-badge solid' : 'hist-badge';
+        const netTag = e.isHosting ? 'DC' : e.isProxy ? 'PROXY' : e.isMobile ? 'MOBILE' : e.proxyUsed ? 'RES/ISP' : 'DIRECT';
+        const srcTag = e.source === 'auto-change'
+          ? '<span class="hist-badge">ZMIANA</span>'
+          : e.source === 'refresh'
+            ? '<span class="hist-badge">ROTACJA</span>'
+            : '';
+        const activeTag = isCurrent
+          ? '<span class="hist-badge solid">AKTYWNE</span>'
+          : isSameIpNow
+            ? '<span class="hist-badge">TO SAMO IP</span>'
+            : '';
+        const repeatTag = Number(e.seenCount || 1) > 1
+          ? '<span class="hist-badge">' + esc(e.seenCount) + 'x</span>'
+          : '';
+        const locMain = (e.countryCode || '--') + ' · ' + (e.countryName || 'Nieznany');
+        const locSub = e.city || 'Brak miasta';
+        const metaMain = (e.isp || 'Nieznany ISP') + ' (' + netTag + ')';
+        const metaParts = [e.proxyTitle || 'Brak proxy'];
+        if (historyScope === 'all' && e.profileName) metaParts.push('Profil: ' + e.profileName);
+        const fullTime = new Date(e.checkedAt).toLocaleString('pl-PL');
+
+        return `
+          <div class="hist-row ${{isCurrent ? 'is-current' : ''}}">
+            <div class="hist-ip-wrap">
+              <span class="hist-ip">${{esc(e.ip)}}</span>
+              <button type="button" class="hist-copy" onclick="copyHistoryIp(${{idx}}, this)" title="Kopiuj IP">${{ICON_COPY}}</button>
+              ${{activeTag}}
+              ${{srcTag}}
+              ${{repeatTag}}
+            </div>
+            <div class="hist-cell">
+              <span class="hist-main">${{esc(locMain)}}</span>
+              <span class="hist-sub">${{esc(locSub)}}</span>
+            </div>
+            <div class="hist-cell hist-col-meta">
+              <span class="hist-main">${{esc(metaMain)}}</span>
+              <span class="hist-sub">${{esc(metaParts.join(' · '))}}</span>
+            </div>
+            <div class="hist-right">
+              <span class="${{scoreCls}}">${{score}}/100</span>
+              <span class="hist-time" title="${{esc(fullTime)}}">${{esc(formatHistTime(e.checkedAt))}}</span>
+            </div>
+          </div>
+        `;
+      }}).join('');
+    }}
+
+    async function loadIpHistory() {{
+      try {{
+        const url = '/api/ip-history?profileId=' + encodeURIComponent(PROFILE_ID)
+          + '&scope=' + encodeURIComponent(historyScope)
+          + '&limit=30';
+        const res = await fetch(url);
+        const data = await res.json();
+        historyEntries = Array.isArray(data.entries) ? data.entries : [];
+        renderHistoryList();
+      }} catch (_) {{}}
+    }}
+
+    async function clearIpHistory() {{
+      try {{
+        await fetch('/api/ip-history/clear?profileId=' + encodeURIComponent(PROFILE_ID) + '&scope=' + encodeURIComponent(historyScope), {{
+          method: 'POST'
+        }});
+        await loadIpHistory();
+      }} catch (_) {{}}
     }}
 
     function renderReport(r) {{
@@ -1989,6 +2658,8 @@ fn render_start_html(
           </div>
         `;
       }}).join('');
+
+      if (historyEntries.length) renderHistoryList();
     }}
 
     async function loadProxiesDropdown() {{
@@ -2018,6 +2689,7 @@ fn render_start_html(
         const res = await fetch('/api/check?profileId=' + encodeURIComponent(PROFILE_ID));
         const report = await res.json();
         renderReport(report);
+        await loadIpHistory();
       }} finally {{
         btn.disabled = false;
         btn.innerHTML = ICON_ACTIVITY + '<span>Sprawdź IP</span>';
@@ -2037,7 +2709,7 @@ fn render_start_html(
         }});
         const report = await res.json();
         renderReport(report);
-        await loadProxiesDropdown();
+        await Promise.all([loadProxiesDropdown(), loadIpHistory()]);
       }} finally {{
         btn.disabled = false;
         btn.innerHTML = ICON_REFRESH + '<span>Odśwież Proxy</span>';
@@ -2054,6 +2726,9 @@ fn render_start_html(
       await fetch('/api/simulate-ip-change?profileId=' + encodeURIComponent(PROFILE_ID), {{ method: 'POST' }});
     }}
 
+    window.addEventListener('focus', () => {{ loadIpHistory(); }});
+    updateScopeButtons();
+    loadIpHistory();
     loadProxiesDropdown();
     runCheck();
   </script>

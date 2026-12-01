@@ -114,4 +114,97 @@ mod tests {
         let lines: Vec<&str> = input.lines().collect();
         assert_eq!(lines.len(), 3);
     }
+
+    #[tokio::test]
+    async fn test_guardian_ip_history_persistence_dedup_and_clear() {
+        use crate::browser::guardian::{
+            clear_ip_history_in_db, load_ip_history_from_db, record_ip_history_entry, IpCheckReport,
+        };
+        use sqlx::SqlitePool;
+
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("Failed to open in-memory SQLite");
+
+        let make_report = |ip: &str, cc: &str, proxy_title: &str, score: i32, ts: &str| IpCheckReport {
+            ip: ip.to_string(),
+            country_code: cc.to_string(),
+            country_name: if cc == "PL" { "Poland".to_string() } else { "Germany".to_string() },
+            region: "Mazowieckie".to_string(),
+            city: "Warsaw".to_string(),
+            timezone: "Europe/Warsaw".to_string(),
+            isp: "Orange Polska S.A.".to_string(),
+            org: "Orange".to_string(),
+            asn: "AS5617".to_string(),
+            reverse_dns: String::new(),
+            is_proxy: false,
+            is_hosting: false,
+            is_mobile: false,
+            fraud_score: score,
+            risk_level: if score >= 55 { "high".to_string() } else { "clean".to_string() },
+            expected_country: "PL".to_string(),
+            country_matches_expected: cc == "PL",
+            profile_timezone: "Europe/Warsaw".to_string(),
+            timezone_matches_profile: true,
+            proxy_used: true,
+            proxy_id: Some("px-1".to_string()),
+            proxy_title: proxy_title.to_string(),
+            has_rotation_url: true,
+            checked_at: ts.to_string(),
+            factors: vec![],
+            error: None,
+        };
+
+        // 1. Initial check on prof-1
+        let r1 = make_report("83.22.14.101", "PL", "PL Proxy 1", 5, "2026-12-01T10:00:00Z");
+        record_ip_history_entry(&pool, "prof-1", "Konto #1", &r1, "check")
+            .await
+            .unwrap();
+
+        // 2. Repeated check with same IP + proxy on prof-1 should deduplicate (update timestamp)
+        let r1_dup = make_report("83.22.14.101", "PL", "PL Proxy 1", 8, "2026-12-01T10:01:00Z");
+        record_ip_history_entry(&pool, "prof-1", "Konto #1", &r1_dup, "check")
+            .await
+            .unwrap();
+
+        let hist_p1 = load_ip_history_from_db(&pool, Some("prof-1"), 20)
+            .await
+            .unwrap();
+        assert_eq!(hist_p1.len(), 1);
+        assert_eq!(hist_p1[0].fraud_score, 8);
+        assert_eq!(hist_p1[0].seen_count, 1);
+
+        // 3. Rotation to a new IP on prof-1 creates a second row
+        let r2 = make_report("185.199.108.42", "DE", "PL Proxy 1", 65, "2026-12-01T10:02:00Z");
+        record_ip_history_entry(&pool, "prof-1", "Konto #1", &r2, "refresh")
+            .await
+            .unwrap();
+
+        // 4. Same old IP used on prof-2 inserts separate profile entry & increments seen_count
+        let r3 = make_report("83.22.14.101", "PL", "PL Proxy 1", 5, "2026-12-01T10:03:00Z");
+        record_ip_history_entry(&pool, "prof-2", "Konto #2", &r3, "check")
+            .await
+            .unwrap();
+
+        // 5. Failed check must not be stored
+        let mut r_err = make_report("Offline / Timeout", "??", "PL Proxy 1", 70, "2026-12-01T10:04:00Z");
+        r_err.error = Some("Timeout".to_string());
+        record_ip_history_entry(&pool, "prof-2", "Konto #2", &r_err, "check")
+            .await
+            .unwrap();
+
+        let all = load_ip_history_from_db(&pool, None, 20).await.unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].ip, "83.22.14.101");
+        assert_eq!(all[0].profile_id, "prof-2");
+        assert_eq!(all[0].seen_count, 2);
+        assert_eq!(all[1].ip, "185.199.108.42");
+        assert_eq!(all[1].source, "refresh");
+
+        // 6. Clear single profile keeps prof-1 intact
+        clear_ip_history_in_db(&pool, Some("prof-2")).await.unwrap();
+        let remaining = load_ip_history_from_db(&pool, None, 20).await.unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|e| e.profile_id == "prof-1"));
+    }
 }
