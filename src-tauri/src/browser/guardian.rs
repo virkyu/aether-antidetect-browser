@@ -1239,212 +1239,711 @@ fn render_start_html(
   <title>Aether Guardian — {pname_escaped}</title>
   <style>
     :root {{
-      --bg: #09090b; --card: #111114; --card-2: #17171c; --border: #23232a;
-      --text: #fafafa; --muted: #a1a1aa; --green: #10b981; --amber: #f59e0b; --red: #ef4444; --blue: #3b82f6;
+      --bg: #080808;
+      --surface: #0d0d0d;
+      --surface-2: #141414;
+      --surface-hover: #1a1a1a;
+      --border: #1f1f1f;
+      --border-strong: #2e2e2e;
+      --fg: #fafafa;
+      --fg-secondary: #a1a1aa;
+      --fg-muted: #71717a;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }}
-    * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-    body {{ background: radial-gradient(circle at top center, #14141d 0%, var(--bg) 55%); color: var(--text); min-height: 100vh; padding: 28px 20px; }}
-    .wrap {{ max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; animation: fadeUp 0.35s ease; }}
-    @keyframes fadeUp {{ from {{ opacity: 0; transform: translateY(10px); }} to {{ opacity: 1; transform: translateY(0); }} }}
-    @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
-    .topbar {{ display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }}
-    .brand {{ display: flex; align-items: center; gap: 12px; }}
-    .logo-badge {{ width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #27272a, #111); border: 1px solid #3f3f46; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 18px; letter-spacing: -0.05em; }}
-    .brand h1 {{ font-size: 16px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }}
-    .brand p {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
-    .btn-row {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
-    button, select {{ font-family: inherit; }}
-    .btn {{ border: 1px solid var(--border); background: var(--card-2); color: var(--text); padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; transition: all 0.15s ease; }}
-    .btn:hover {{ border-color: #3f3f46; background: #1e1e25; transform: translateY(-1px); }}
-    .btn:active {{ transform: scale(0.96); }}
-    .btn-primary {{ background: #fafafa; color: #09090b; border-color: #fafafa; }}
-    .btn-primary:hover {{ background: #e4e4e7; }}
-    .btn-warn {{ background: rgba(245,158,11,0.16); color: #fbbf24; border-color: rgba(245,158,11,0.45); }}
-    .btn-warn:hover {{ background: rgba(245,158,11,0.24); }}
-    .hero {{ background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; transition: border-color 0.25s ease, box-shadow 0.25s ease; }}
-    .hero.clean {{ border-color: rgba(16,185,129,0.45); box-shadow: 0 0 32px rgba(16,185,129,0.09); }}
-    .hero.warn {{ border-color: rgba(245,158,11,0.55); box-shadow: 0 0 32px rgba(245,158,11,0.14); }}
-    .hero.high {{ border-color: rgba(239,68,68,0.55); box-shadow: 0 0 32px rgba(239,68,68,0.14); }}
-    .ip-main {{ font-family: ui-monospace, monospace; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
-    .pill {{ font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--card-2); display: inline-flex; align-items: center; gap: 6px; }}
-    .pill.clean {{ color: #34d399; border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); }}
-    .pill.warn {{ color: #fbbf24; border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.12); }}
-    .pill.high {{ color: #f87171; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.12); }}
-    .gauge-box {{ display: flex; align-items: center; gap: 14px; }}
-    .gauge-num {{ font-size: 26px; font-weight: 900; font-family: ui-monospace, monospace; text-align: center; }}
-    .gauge-sub {{ font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); text-align: center; }}
-    .alert-banner {{ background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.45); border-radius: 14px; padding: 14px 18px; display: none; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }}
-    .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 15px 16px; }}
-    .card-k {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }}
-    .card-v {{ font-size: 14px; font-weight: 700; margin-top: 6px; word-break: break-word; }}
-    .card-sub {{ font-size: 11.5px; color: var(--muted); margin-top: 4px; font-family: ui-monospace, monospace; }}
-    .panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }}
-    .panel-title {{ font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }}
-    .factor-list {{ display: flex; flex-direction: column; gap: 7px; }}
-    .factor {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font-size: 12px; }}
-    .pts {{ font-family: ui-monospace, monospace; font-weight: 800; font-size: 11.5px; padding: 2px 7px; border-radius: 6px; }}
-    .pts.good {{ color: #34d399; background: rgba(16,185,129,0.12); }}
-    .pts.warn {{ color: #fbbf24; background: rgba(245,158,11,0.12); }}
-    .pts.high {{ color: #f87171; background: rgba(239,68,68,0.14); }}
-    .switcher {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
-    select {{ background: var(--card-2); color: var(--text); border: 1px solid var(--border); padding: 9px 12px; border-radius: 10px; font-size: 12.5px; min-width: 240px; flex: 1; }}
-    .links {{ display: flex; gap: 8px; flex-wrap: wrap; }}
-    .links a {{ text-decoration: none; color: var(--muted); font-size: 12px; padding: 7px 12px; border-radius: 9px; background: var(--card); border: 1px solid var(--border); transition: all 0.15s ease; }}
-    .links a:hover {{ color: var(--text); border-color: #3f3f46; }}
-    .spinner {{ width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.7s linear infinite; }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    html, body {{
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }}
+    body {{
+      padding: 36px 24px 48px;
+    }}
+    .shell {{
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      animation: enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    }}
+    @keyframes enter {{
+      from {{ opacity: 0; transform: translateY(6px); }}
+      to {{ opacity: 1; transform: translateY(0); }}
+    }}
+    @keyframes spin {{
+      to {{ transform: rotate(360deg); }}
+    }}
+    .spin {{ animation: spin 0.75s linear infinite; }}
+    svg.lucide {{
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+    }}
+
+    /* Header bar */
+    .header {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }}
+    .identity {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }}
+    .mark {{
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--fg);
+    }}
+    .title-group h1 {{
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--fg);
+    }}
+    .meta-line {{
+      margin-top: 3px;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+    }}
+    .meta-sep {{ color: #333333; }}
+    .meta-val {{ color: var(--fg-secondary); font-weight: 500; }}
+
+    .actions {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }}
+    .btn {{
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }}
+    .btn:hover:not(:disabled) {{
+      background: var(--surface-hover);
+      border-color: #444444;
+    }}
+    .btn:active:not(:disabled) {{
+      transform: scale(0.97);
+    }}
+    .btn:disabled {{
+      opacity: 0.55;
+      cursor: not-allowed;
+    }}
+    .btn-white {{
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+      font-weight: 600;
+    }}
+    .btn-white:hover:not(:disabled) {{
+      background: #e4e4e7;
+      border-color: #e4e4e7;
+    }}
+
+    /* Mismatch Strip */
+    .notice {{
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--fg);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }}
+    .notice-left {{
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+    }}
+    .notice-title {{
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+    }}
+    .notice-desc {{
+      font-size: 12px;
+      color: var(--fg-secondary);
+      margin-top: 3px;
+      line-height: 1.45;
+    }}
+
+    /* Primary IP & Fraud Hero */
+    .hero-frame {{
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 10px;
+      overflow: hidden;
+    }}
+    .hero-top {{
+      padding: 22px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+    }}
+    .eyebrow {{
+      font-size: 10.5px;
+      font-family: var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }}
+    .ip-row {{
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }}
+    .ip-value {{
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg);
+    }}
+    .icon-btn {{
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }}
+    .icon-btn:hover {{
+      color: var(--fg);
+      border-color: #444;
+      background: var(--surface-hover);
+    }}
+    .tag {{
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg-secondary);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }}
+    .tag-solid {{
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }}
+    .loc-line {{
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }}
+
+    /* Fraud Gauge Block */
+    .fraud-block {{
+      min-width: 190px;
+      padding: 12px 16px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }}
+    .fraud-head {{
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }}
+    .fraud-score-num {{
+      font-family: var(--mono);
+      font-size: 24px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg);
+    }}
+    .fraud-risk-label {{
+      font-family: var(--mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--fg-secondary);
+    }}
+    .meter-track {{
+      margin-top: 10px;
+      height: 4px;
+      width: 100%;
+      background: #222222;
+      border-radius: 2px;
+      overflow: hidden;
+    }}
+    .meter-fill {{
+      height: 100%;
+      width: 0%;
+      background: var(--fg);
+      transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    }}
+
+    /* Hairline 4-Cell Telemetry Grid */
+    .telemetry-grid {{
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--border);
+    }}
+    @media (max-width: 820px) {{
+      .telemetry-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    }}
+    @media (max-width: 480px) {{
+      .telemetry-grid {{ grid-template-columns: 1fr; }}
+    }}
+    .t-cell {{
+      background: var(--surface);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }}
+    .t-label {{
+      font-size: 10.5px;
+      font-family: var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }}
+    .t-val {{
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg);
+      word-break: break-word;
+    }}
+    .t-sub {{
+      font-size: 11.5px;
+      font-family: var(--mono);
+      color: var(--fg-muted);
+      word-break: break-word;
+    }}
+
+    /* Lower Panels */
+    .section {{
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }}
+    .section-head {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }}
+    .section-title {{
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }}
+    .section-note {{
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      font-family: var(--mono);
+    }}
+    .proxy-controls {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }}
+    select.select-input {{
+      flex: 1;
+      min-width: 240px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg);
+      font-size: 12px;
+      font-family: var(--mono);
+      outline: none;
+    }}
+    select.select-input:focus {{
+      border-color: #666;
+    }}
+
+    /* Factors Table */
+    .factors {{
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }}
+    .factor-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }}
+    .factor-row:last-child {{ border-bottom: 0; }}
+    .factor-left {{
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }}
+    .factor-pts {{
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg);
+      flex-shrink: 0;
+    }}
+    .factor-pts.muted {{
+      color: var(--fg-muted);
+    }}
+    .factor-pts.solid {{
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }}
+
+    /* Footer Shortcuts */
+    .footer-links {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-top: 4px;
+    }}
+    .link-group {{
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }}
+    .ext-link {{
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg-secondary);
+      text-decoration: none;
+      font-size: 11.5px;
+      font-family: var(--mono);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s ease;
+    }}
+    .ext-link:hover {{
+      color: var(--fg);
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }}
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="topbar">
-      <div class="brand">
-        <div class="logo-badge">Æ</div>
+  <div class="shell">
+    <header class="header">
+      <div class="identity">
+        <div class="mark">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+        </div>
+        <div class="title-group">
+          <h1>Aether Guardian</h1>
+          <div class="meta-line">
+            <span class="meta-val">{pname_escaped}</span>
+            <span class="meta-sep">/</span>
+            <span>TARGET_CC: <span class="meta-val">{exp_escaped}</span></span>
+            <span class="meta-sep">/</span>
+            <span>TZ: <span class="meta-val">{tz_escaped}</span></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="btn-recheck" onclick="runCheck()">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+          <span>Sprawdź IP</span>
+        </button>
+        <button class="btn btn-white" id="btn-refresh" onclick="refreshProxy()">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          <span>Odśwież Proxy</span>
+        </button>
+        <button class="btn" onclick="simulateIpChange()" title="Symuluj zmianę IP w trakcie sesji">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>
+          <span>Test alertu</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="mismatch-banner" class="notice">
+      <div class="notice-left">
+        <svg class="lucide" style="margin-top:2px;" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
         <div>
-          <h1>Aether Guardian • {pname_escaped}</h1>
-          <p>Oczekiwany kraj: <strong>{exp_escaped}</strong> • Strefa profilu: <span style="font-family:monospace">{tz_escaped}</span></p>
+          <div class="notice-title" id="mismatch-title">Niezgodność kraju wyjściowego</div>
+          <div class="notice-desc" id="mismatch-desc"></div>
         </div>
       </div>
-      <div class="btn-row">
-        <button class="btn" id="btn-recheck" onclick="runCheck()">🔍 Sprawdź ponownie</button>
-        <button class="btn btn-warn" id="btn-refresh" onclick="refreshProxy()">🔄 Odśwież Proxy</button>
-        <button class="btn" onclick="simulateIpChange()" title="Przetestuj alert zmiany IP i nową kartę">🧪 Testuj zmianę IP</button>
-      </div>
+      <button class="btn btn-white" onclick="refreshProxy()">
+        <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+        <span>Odśwież Proxy</span>
+      </button>
     </div>
 
-    <div id="mismatch-banner" class="alert-banner">
-      <div>
-        <strong style="color:#fbbf24;font-size:13.5px;" id="mismatch-title">⚠️ Uwaga: Adres IP nie należy do oczekiwanego kraju!</strong>
-        <p style="font-size:12px;color:#e4e4e7;margin-top:3px;" id="mismatch-desc"></p>
-      </div>
-      <button class="btn btn-warn" onclick="refreshProxy()">🔄 Odśwież Proxy / Zmień na inne IP</button>
-    </div>
-
-    <div id="hero" class="hero">
-      <div>
-        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--muted);font-weight:700;">Aktualny adres wyjściowy IP</div>
-        <div class="ip-main">
-          <span id="ip-addr"><span class="spinner"></span> Sprawdzanie...</span>
-          <span id="country-pill" class="pill">Ładowanie...</span>
-          <span id="proxy-type-pill" class="pill">Sieć</span>
+    <section class="hero-frame">
+      <div class="hero-top">
+        <div>
+          <div class="eyebrow">
+            <svg class="lucide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+            <span>Exit IP Telemetry</span>
+          </div>
+          <div class="ip-row">
+            <span class="ip-value" id="ip-addr">Sprawdzanie...</span>
+            <button class="icon-btn" id="btn-copy-ip" onclick="copyCurrentIp()" title="Kopiuj IP">
+              <svg class="lucide" id="copy-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+            <span class="tag" id="country-pill">--</span>
+            <span class="tag" id="proxy-type-pill">SCANNING</span>
+          </div>
+          <div class="loc-line">
+            <svg class="lucide" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
+            <span id="location-sub">Pobieranie danych sieciowych oraz Fraud Analytics...</span>
+          </div>
         </div>
-        <div id="location-sub" style="font-size:12.5px;color:var(--muted);margin-top:6px;">Trwa analiza trasy proxy i bazy Fraud Analytics...</div>
-      </div>
 
-      <div class="gauge-box">
-        <div style="padding:10px 16px;border-radius:12px;background:var(--card-2);border:1px solid var(--border);min-width:118px;">
-          <div class="gauge-num" id="fraud-score">—</div>
-          <div class="gauge-sub">Fraud Score / 100</div>
+        <div class="fraud-block">
+          <div class="eyebrow">
+            <svg class="lucide" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>Fraud Score</span>
+          </div>
+          <div class="fraud-head" style="margin-top:6px;">
+            <span class="fraud-score-num" id="fraud-score">—</span>
+            <span class="fraud-risk-label" id="fraud-risk-label">WAITING</span>
+          </div>
+          <div class="meter-track">
+            <div class="meter-fill" id="fraud-meter"></div>
+          </div>
         </div>
       </div>
-    </div>
 
-    <div class="grid">
-      <div class="card">
-        <div class="card-k">Kraj i Lokalizacja</div>
-        <div class="card-v" id="val-country">—</div>
-        <div class="card-sub" id="val-city">—</div>
+      <div class="telemetry-grid">
+        <div class="t-cell">
+          <div class="t-label">
+            <svg class="lucide" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>Kraj i region</span>
+          </div>
+          <div class="t-val" id="val-country">—</div>
+          <div class="t-sub" id="val-city">—</div>
+        </div>
+        <div class="t-cell">
+          <div class="t-label">
+            <svg class="lucide" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>
+            <span>Klasyfikacja sieci</span>
+          </div>
+          <div class="t-val" id="val-proxy-status">—</div>
+          <div class="t-sub" id="val-proxy-name">—</div>
+        </div>
+        <div class="t-cell">
+          <div class="t-label">
+            <svg class="lucide" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+            <span>ISP / ASN</span>
+          </div>
+          <div class="t-val" id="val-isp">—</div>
+          <div class="t-sub" id="val-asn">—</div>
+        </div>
+        <div class="t-cell">
+          <div class="t-label">
+            <svg class="lucide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>Strefa czasowa</span>
+          </div>
+          <div class="t-val" id="val-tz">—</div>
+          <div class="t-sub" id="val-tz-match">—</div>
+        </div>
       </div>
-      <div class="card">
-        <div class="card-k">Status Proxy / Sieć</div>
-        <div class="card-v" id="val-proxy-status">—</div>
-        <div class="card-sub" id="val-proxy-name">—</div>
-      </div>
-      <div class="card">
-        <div class="card-k">Dostawca / ISP & ASN</div>
-        <div class="card-v" id="val-isp">—</div>
-        <div class="card-sub" id="val-asn">—</div>
-      </div>
-      <div class="card">
-        <div class="card-k">Strefa czasowa IP vs Profil</div>
-        <div class="card-v" id="val-tz">—</div>
-        <div class="card-sub" id="val-tz-match">—</div>
-      </div>
-    </div>
+    </section>
 
-    <div class="panel">
-      <div class="panel-title">
-        <span>🛡️ Przełącznik & Rotacja Proxy bezpośrednio z przeglądarki</span>
-        <span style="font-size:11px;color:var(--muted);font-weight:500;">Zmienia wyjście bez restartowania przeglądarki</span>
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title">
+          <svg class="lucide" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+          <span>Przełącznik i rotacja Proxy</span>
+        </div>
+        <span class="section-note">Hot-swap bez restartu okna</span>
       </div>
-      <div class="switcher">
-        <select id="proxy-select">
-          <option value="">Ładowanie listy proxy z Aether...</option>
+      <div class="proxy-controls">
+        <select id="proxy-select" class="select-input">
+          <option value="">Ładowanie listy proxy...</option>
         </select>
-        <button class="btn btn-primary" onclick="switchSelectedProxy()">⚡ Przełącz na wybrane proxy & sprawdź</button>
-        <button class="btn btn-warn" onclick="refreshProxy()">🔄 Odśwież obecne proxy</button>
+        <button class="btn btn-white" onclick="switchSelectedProxy()">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+          <span>Przełącz i sprawdź</span>
+        </button>
+        <button class="btn" onclick="refreshProxy()">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          <span>Rotuj IP</span>
+        </button>
       </div>
-    </div>
+    </section>
 
-    <div class="panel">
-      <div class="panel-title">
-        <span>📊 Analiza Fraud Analytics (Składowe ryzyka)</span>
-        <span id="checked-at" style="font-size:11px;color:var(--muted);font-family:monospace;"></span>
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+          <span>Składowe Fraud Analytics</span>
+        </div>
+        <span class="section-note" id="checked-at">--:--:--</span>
       </div>
-      <div class="factor-list" id="factors-list">
-        <div class="factor"><span>Czekam na wyniki analizy...</span></div>
+      <div class="factors" id="factors-list">
+        <div class="factor-row"><span>Oczekiwanie na analizę...</span></div>
       </div>
-    </div>
+    </section>
 
-    <div class="links">
-      <a href="https://whoer.net/" target="_blank" rel="noreferrer">Whoer.net</a>
-      <a href="https://browserleaks.com/ip" target="_blank" rel="noreferrer">BrowserLeaks IP/DNS</a>
-      <a href="https://browserleaks.com/webrtc" target="_blank" rel="noreferrer">WebRTC Test</a>
-      <a href="https://pixelscan.net/" target="_blank" rel="noreferrer">Pixelscan</a>
-      <a href="https://abrahamjuliot.github.io/creepjs/" target="_blank" rel="noreferrer">CreepJS</a>
-      <a href="https://www.google.com/" target="_blank" rel="noreferrer">Google</a>
-    </div>
+    <footer class="footer-links">
+      <div class="link-group">
+        <a class="ext-link" href="https://whoer.net/" target="_blank" rel="noreferrer">whoer.net <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
+        <a class="ext-link" href="https://browserleaks.com/ip" target="_blank" rel="noreferrer">browserleaks/ip <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
+        <a class="ext-link" href="https://browserleaks.com/webrtc" target="_blank" rel="noreferrer">webrtc-test <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
+        <a class="ext-link" href="https://pixelscan.net/" target="_blank" rel="noreferrer">pixelscan <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
+        <a class="ext-link" href="https://abrahamjuliot.github.io/creepjs/" target="_blank" rel="noreferrer">creepjs <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
+      </div>
+      <span class="section-note">AETHER GUARDIAN v1.0.6</span>
+    </footer>
   </div>
 
   <script>
     const PROFILE_ID = {pid_json};
+    let latestIpString = '';
 
-    function flagEmoji(cc) {{
-      if (!cc || cc.length !== 2 || cc === '??') return '🌐';
-      return cc.toUpperCase().replace(/./g, (c) => String.fromCodePoint(127397 + c.charCodeAt(0)));
-    }}
+    const ICON_REFRESH = '<svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
+    const ICON_REFRESH_SPIN = '<svg class="lucide spin" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
+    const ICON_ACTIVITY = '<svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>';
+    const ICON_CHECK = '<svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+    const ICON_ALERT = '<svg class="lucide" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+    const ICON_COPY = '<svg class="lucide" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 
     function esc(s) {{
       return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     }}
 
-    function renderReport(r) {{
-      const hero = document.getElementById('hero');
-      hero.className = 'hero ' + (r.riskLevel || 'clean');
+    function copyCurrentIp() {{
+      if (!latestIpString || latestIpString === 'Offline / Timeout') return;
+      navigator.clipboard.writeText(latestIpString);
+      const btn = document.getElementById('btn-copy-ip');
+      btn.innerHTML = ICON_CHECK;
+      setTimeout(() => {{ btn.innerHTML = ICON_COPY; }}, 1400);
+    }}
 
+    function renderReport(r) {{
+      latestIpString = r.ip || '';
       document.getElementById('ip-addr').textContent = r.ip || 'Unknown';
+
       const cPill = document.getElementById('country-pill');
-      cPill.className = 'pill ' + (r.countryMatchesExpected ? 'clean' : 'warn');
-      cPill.textContent = flagEmoji(r.countryCode) + ' ' + r.countryCode + (r.countryMatchesExpected ? ' (Zgodny)' : ' (Inny niż ' + r.expectedCountry + ')');
+      cPill.className = r.countryMatchesExpected ? 'tag' : 'tag tag-solid';
+      cPill.textContent = r.countryMatchesExpected
+        ? r.countryCode + ' / MATCH'
+        : r.countryCode + ' != ' + r.expectedCountry;
 
       const pPill = document.getElementById('proxy-type-pill');
+      pPill.className = 'tag';
       if (r.isHosting) {{
-        pPill.className = 'pill high';
-        pPill.textContent = 'Datacenter / Hosting';
+        pPill.textContent = 'DATACENTER / VPS';
       }} else if (r.isProxy) {{
-        pPill.className = 'pill warn';
-        pPill.textContent = 'Proxy / VPN Flag';
+        pPill.textContent = 'PROXY / VPN';
       }} else if (r.isMobile) {{
-        pPill.className = 'pill clean';
-        pPill.textContent = 'Mobile Carrier';
+        pPill.textContent = 'MOBILE CARRIER';
       }} else if (r.proxyUsed) {{
-        pPill.className = 'pill clean';
-        pPill.textContent = 'Residential / Clean';
+        pPill.textContent = 'RESIDENTIAL / ISP';
       }} else {{
-        pPill.className = 'pill warn';
-        pPill.textContent = 'Bezpośrednie (Brak proxy)';
+        pPill.className = 'tag tag-solid';
+        pPill.textContent = 'DIRECT (NO PROXY)';
       }}
 
       const banner = document.getElementById('mismatch-banner');
       if (!r.countryMatchesExpected && !r.error) {{
         banner.style.display = 'flex';
         document.getElementById('mismatch-title').textContent =
-          '⚠️ Wykryto kraj ' + flagEmoji(r.countryCode) + ' ' + r.countryName + ' (' + r.countryCode + ') zamiast oczekiwanego ' + r.expectedCountry + '!';
+          'Kraj wyjścia ' + r.countryCode + ' nie zgadza się z oczekiwanym (' + r.expectedCountry + ')';
         document.getElementById('mismatch-desc').textContent =
-          'Możesz jednym kliknięciem odświeżyć obecne proxy (rotacja IP) lub przełączyć się na inne proxy poniżej i sprawdzić ponownie.';
+          'Wykryto ' + r.countryName + '. Kliknij Odśwież Proxy lub przełącz na inny serwer z listy poniżej.';
       }} else if (r.error) {{
         banner.style.display = 'flex';
-        document.getElementById('mismatch-title').textContent = '🔴 Błąd połączenia przez proxy';
+        document.getElementById('mismatch-title').textContent = 'Błąd połączenia przez proxy';
         document.getElementById('mismatch-desc').textContent = r.error;
       }} else {{
         banner.style.display = 'none';
@@ -1452,36 +1951,44 @@ fn render_start_html(
 
       document.getElementById('location-sub').textContent = r.error
         ? r.error
-        : [r.city, r.region, r.countryName].filter(Boolean).join(', ') + (r.reverseDns ? ' • rDNS: ' + r.reverseDns : '');
+        : [r.city, r.region, r.countryName].filter(Boolean).join(', ') + (r.reverseDns ? ' — ' + r.reverseDns : '');
 
-      const fScore = document.getElementById('fraud-score');
-      fScore.textContent = r.fraudScore + '';
-      fScore.style.color = r.fraudScore >= 60 ? '#f87171' : r.fraudScore >= 30 ? '#fbbf24' : '#34d399';
+      const score = Math.max(0, Math.min(100, Number(r.fraudScore || 0)));
+      document.getElementById('fraud-score').textContent = score + ' / 100';
+      document.getElementById('fraud-risk-label').textContent = (r.riskLevel || 'clean').toUpperCase();
+      document.getElementById('fraud-meter').style.width = score + '%';
 
-      document.getElementById('val-country').textContent = flagEmoji(r.countryCode) + ' ' + r.countryName + ' (' + r.countryCode + ')';
-      document.getElementById('val-city').textContent = [r.city, r.region].filter(Boolean).join(', ') || 'Brak danych miasta';
+      document.getElementById('val-country').textContent = r.countryName + ' (' + r.countryCode + ')';
+      document.getElementById('val-city').textContent = [r.city, r.region].filter(Boolean).join(', ') || 'Brak danych lokalizacji';
 
       document.getElementById('val-proxy-status').textContent =
-        (r.isProxy ? 'Wykryto Proxy/VPN' : 'Nie wykryto flagi Proxy') + (r.isHosting ? ' • Datacenter' : r.isMobile ? ' • Mobile' : ' • Residential/ISP');
-      document.getElementById('val-proxy-name').textContent = r.proxyTitle || 'Brak';
+        (r.isProxy ? 'Flagged Proxy/VPN' : 'Clean IP Flag') + (r.isHosting ? ' / Hosting' : r.isMobile ? ' / Mobile' : ' / ISP');
+      document.getElementById('val-proxy-name').textContent = r.proxyTitle || 'Brak przypisanego proxy';
 
       document.getElementById('val-isp').textContent = r.isp || r.org || '—';
       document.getElementById('val-asn').textContent = r.asn || 'Brak ASN';
 
       document.getElementById('val-tz').textContent = r.timezone || '—';
       document.getElementById('val-tz-match').textContent = r.timezoneMatchesProfile
-        ? '✅ Zgodna z profilem (' + r.profileTimezone + ')'
-        : '⚠️ Profil: ' + r.profileTimezone + ' (różna!)';
+        ? 'Zgodna z profilem (' + r.profileTimezone + ')'
+        : 'Niezgodna (profil: ' + r.profileTimezone + ')';
 
-      document.getElementById('checked-at').textContent = 'Sprawdzono: ' + new Date(r.checkedAt).toLocaleTimeString();
+      document.getElementById('checked-at').textContent = 'CHECKED ' + new Date(r.checkedAt).toLocaleTimeString();
 
       const list = document.getElementById('factors-list');
-      list.innerHTML = (r.factors || []).map((f) => `
-        <div class="factor">
-          <span>${{esc(f.label)}}</span>
-          <span class="pts ${{esc(f.severity)}}">${{f.points > 0 ? '+' + f.points : f.points}} pkt</span>
-        </div>
-      `).join('');
+      list.innerHTML = (r.factors || []).map((f) => {{
+        const icon = f.severity === 'good' ? ICON_CHECK : ICON_ALERT;
+        const ptsCls = f.severity === 'high' ? 'factor-pts solid' : f.severity === 'good' ? 'factor-pts muted' : 'factor-pts';
+        return `
+          <div class="factor-row">
+            <div class="factor-left">
+              ${{icon}}
+              <span>${{esc(f.label)}}</span>
+            </div>
+            <span class="${{ptsCls}}">${{f.points > 0 ? '+' + f.points : f.points}} pkt</span>
+          </div>
+        `;
+      }}).join('');
     }}
 
     async function loadProxiesDropdown() {{
@@ -1497,7 +2004,7 @@ fn render_start_html(
         sel.innerHTML = list.map((p) => {{
           const cc = p.countryCode ? ' [' + p.countryCode + ']' : '';
           const ip = p.exitIp ? ' (' + p.exitIp + ')' : '';
-          const cur = p.isCurrent ? ' ⭐ AKTYWNE' : '';
+          const cur = p.isCurrent ? ' [AKTYWNE]' : '';
           return `<option value="${{esc(p.id)}}" ${{p.isCurrent ? 'selected' : ''}}>${{esc(p.title)}} (${{esc(p.protocol.toUpperCase())}})${{esc(cc)}}${{esc(ip)}}${{cur}}</option>`;
         }}).join('');
       }} catch (_) {{}}
@@ -1506,22 +2013,22 @@ fn render_start_html(
     async function runCheck() {{
       const btn = document.getElementById('btn-recheck');
       btn.disabled = true;
-      btn.innerHTML = '<span class="spinner"></span> Sprawdzanie...';
+      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Sprawdzanie...</span>';
       try {{
         const res = await fetch('/api/check?profileId=' + encodeURIComponent(PROFILE_ID));
         const report = await res.json();
         renderReport(report);
       }} finally {{
         btn.disabled = false;
-        btn.innerHTML = '🔍 Sprawdź ponownie';
+        btn.innerHTML = ICON_ACTIVITY + '<span>Sprawdź IP</span>';
       }}
     }}
 
     async function refreshProxy(newProxyId) {{
       const btn = document.getElementById('btn-refresh');
       btn.disabled = true;
-      btn.innerHTML = '<span class="spinner"></span> Odświeżanie IP...';
-      document.getElementById('ip-addr').innerHTML = '<span class="spinner"></span> Odświeżanie proxy...';
+      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Odświeżanie...</span>';
+      document.getElementById('ip-addr').textContent = 'Łączenie...';
       try {{
         const res = await fetch('/api/refresh-proxy?profileId=' + encodeURIComponent(PROFILE_ID), {{
           method: 'POST',
@@ -1533,7 +2040,7 @@ fn render_start_html(
         await loadProxiesDropdown();
       }} finally {{
         btn.disabled = false;
-        btn.innerHTML = '🔄 Odśwież Proxy';
+        btn.innerHTML = ICON_REFRESH + '<span>Odśwież Proxy</span>';
       }}
     }}
 
@@ -1567,37 +2074,53 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>⚠️ Zmiana IP Proxy — Aether Guardian</title>
+  <title>Zmiana IP Proxy — Aether Guardian</title>
   <style>
-    :root {{ --bg: #09090b; --card: #111114; --card-2: #18181d; --border: #27272f; --text: #fafafa; --muted: #a1a1aa; }}
-    * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-    body {{ background: #09090b; color: var(--text); min-height: 100vh; padding: 32px 20px; }}
+    :root {{
+      --bg: #080808; --surface: #0d0d0d; --surface-2: #141414;
+      --border: #1f1f1f; --border-strong: #2e2e2e;
+      --fg: #fafafa; --fg-secondary: #a1a1aa; --fg-muted: #71717a;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{ background: var(--bg); color: var(--fg); font-family: var(--sans); min-height: 100vh; padding: 36px 24px; -webkit-font-smoothing: antialiased; }}
+    svg.lucide {{ width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; flex-shrink: 0; }}
     .wrap {{ max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }}
-    .alert-hdr {{ background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.5); border-radius: 16px; padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }}
-    .compare {{ display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch; }}
-    .side {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }}
-    .side.new {{ border-color: rgba(245,158,11,0.45); }}
-    .k {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }}
-    .ip {{ font-family: ui-monospace, monospace; font-size: 22px; font-weight: 800; margin: 6px 0; }}
-    .row {{ font-size: 12.5px; color: #d4d4d8; margin-top: 6px; }}
-    .factors {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }}
-    .factor {{ display: flex; justify-content: space-between; padding: 9px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font-size: 12px; }}
-    .actions {{ display: flex; gap: 10px; flex-wrap: wrap; }}
-    button {{ border: 0; border-radius: 10px; padding: 12px 18px; font-size: 13px; font-weight: 700; cursor: pointer; transition: transform 0.12s ease; }}
-    button:active {{ transform: scale(0.96); }}
-    .btn-ok {{ background: #10b981; color: #042f2e; flex: 1; }}
-    .btn-ref {{ background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.45); }}
-    .btn-start {{ background: #27272a; color: #fafafa; border: 1px solid #3f3f46; }}
+    .hdr {{ border: 1px solid var(--border-strong); border-left: 3px solid var(--fg); background: var(--surface); border-radius: 10px; padding: 18px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }}
+    .hdr-l {{ display: flex; align-items: center; gap: 12px; }}
+    .hdr h1 {{ font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }}
+    .hdr p {{ font-size: 12px; color: var(--fg-secondary); margin-top: 3px; }}
+    .badge {{ font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--fg); }}
+    .compare {{ display: grid; grid-template-columns: 1fr auto 1fr; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }}
+    @media (max-width: 640px) {{ .compare {{ grid-template-columns: 1fr; }} .arrow-col {{ display: none; }} }}
+    .side {{ background: var(--surface); padding: 20px; }}
+    .arrow-col {{ background: var(--surface-2); padding: 0 14px; display: flex; align-items: center; justify-content: center; color: var(--fg-secondary); }}
+    .k {{ font-size: 10.5px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-muted); }}
+    .ip {{ font-family: var(--mono); font-size: 22px; font-weight: 700; margin: 8px 0; font-variant-numeric: tabular-nums; }}
+    .row {{ font-size: 12px; color: var(--fg-secondary); margin-top: 5px; font-family: var(--mono); }}
+    .factors {{ border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }}
+    .factor-row {{ display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; color: var(--fg-secondary); }}
+    .pts {{ font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--fg); }}
+    .actions {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+    .btn {{ height: 36px; padding: 0 15px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--fg); font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; transition: all 0.14s ease; }}
+    .btn:hover {{ background: #1e1e1e; }}
+    .btn:active {{ transform: scale(0.97); }}
+    .btn-white {{ background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; flex: 1; justify-content: center; }}
+    .btn-white:hover {{ background: #e4e4e7; }}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="alert-hdr">
-      <div>
-        <h1 style="font-size:18px;font-weight:800;color:#fbbf24;">⚠️ Wykryto zmianę adresu IP podczas korzystania z Proxy!</h1>
-        <p style="font-size:12.5px;color:#e4e4e7;margin-top:4px;">Sprawdź nowe parametry IP i Fraud Analytics przed przejściem dalej na pozostałych kartach.</p>
+    <div class="hdr">
+      <div class="hdr-l">
+        <svg class="lucide" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        <div>
+          <h1>Wykryto zmianę adresu IP</h1>
+          <p>Zweryfikuj parametry nowego IP i Fraud Score przed kontynuacją sesji.</p>
+        </div>
       </div>
-      <span id="status-badge" style="font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;background:#18181d;border:1px solid #3f3f46;">Oczekuje na potwierdzenie</span>
+      <span id="status-badge" class="badge">PENDING_CONFIRM</span>
     </div>
 
     <div class="compare">
@@ -1606,27 +2129,38 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
         <div class="ip" id="old-ip">—</div>
         <div class="row" id="old-country">—</div>
         <div class="row" id="old-isp">—</div>
-        <div class="row" id="old-score" style="font-weight:700;">—</div>
+        <div class="row" id="old-score" style="color:var(--fg);">—</div>
       </div>
-      <div style="display:flex;align-items:center;font-size:26px;color:#f59e0b;font-weight:900;">➜</div>
-      <div class="side new">
-        <div class="k">Nowe IP (Wykryte)</div>
+      <div class="arrow-col">
+        <svg class="lucide" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      </div>
+      <div class="side">
+        <div class="k">Nowe IP</div>
         <div class="ip" id="new-ip">—</div>
         <div class="row" id="new-country">—</div>
         <div class="row" id="new-isp">—</div>
-        <div class="row" id="new-score" style="font-weight:800;">—</div>
+        <div class="row" id="new-score" style="color:var(--fg);font-weight:700;">—</div>
       </div>
     </div>
 
     <div class="factors">
-      <div class="k" style="margin-bottom:4px;">Szczegóły Fraud Analytics nowego IP</div>
-      <div id="factors-body" style="display:flex;flex-direction:column;gap:8px;">Ładowanie...</div>
+      <div class="k">Fraud Analytics — Składowe nowego IP</div>
+      <div id="factors-body" style="display:flex;flex-direction:column;gap:6px;">Ładowanie...</div>
     </div>
 
     <div class="actions">
-      <button class="btn-ok" id="btn-confirm" onclick="confirmChange()">✅ Akceptuję nowe IP — odblokuj wszystkie karty i przejdź dalej</button>
-      <button class="btn-ref" onclick="refreshProxy()">🔄 Odśwież Proxy (Pobierz nowe IP)</button>
-      <button class="btn-start" onclick="window.location.href='http://127.0.0.1:{gport}/start?profileId=' + encodeURIComponent(PROFILE_ID)">🏠 Strona startowa IP</button>
+      <button class="btn btn-white" id="btn-confirm" onclick="confirmChange()">
+        <svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+        <span>Akceptuję nowe IP i przechodzę dalej</span>
+      </button>
+      <button class="btn" onclick="refreshProxy()">
+        <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+        <span>Odśwież Proxy</span>
+      </button>
+      <button class="btn" onclick="window.location.href='http://127.0.0.1:{gport}/start?profileId=' + encodeURIComponent(PROFILE_ID)">
+        <svg class="lucide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+        <span>Panel główny</span>
+      </button>
     </div>
   </div>
 
@@ -1638,34 +2172,33 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
       const data = await res.json();
       const pending = data.pendingChange;
       if (!pending) {{
-        document.getElementById('status-badge').textContent = '✅ Brak oczekującej zmiany IP';
+        document.getElementById('status-badge').textContent = 'OK / NO_PENDING';
         if (data.latestIp) {{
           document.getElementById('new-ip').textContent = data.latestIp.ip;
           document.getElementById('new-country').textContent = data.latestIp.countryName + ' (' + data.latestIp.countryCode + ')';
-          document.getElementById('new-isp').textContent = data.latestIp.isp + ' • ' + data.latestIp.asn;
-          document.getElementById('new-score').textContent = 'Fraud Score: ' + data.latestIp.fraudScore + '/100';
+          document.getElementById('new-isp').textContent = data.latestIp.isp + ' / ' + data.latestIp.asn;
+          document.getElementById('new-score').textContent = 'FRAUD SCORE: ' + data.latestIp.fraudScore + '/100';
         }}
         return;
       }}
       const o = pending.oldReport;
       const n = pending.newReport;
-      document.getElementById('status-badge').textContent = pending.confirmed ? '✅ Potwierdzono' : '⏳ Wymaga potwierdzenia';
+      document.getElementById('status-badge').textContent = pending.confirmed ? 'CONFIRMED' : 'AWAITING_CONFIRM';
 
       document.getElementById('old-ip').textContent = o.ip;
-      document.getElementById('old-country').textContent = o.countryName + ' (' + o.countryCode + ') • ' + (o.city || '');
+      document.getElementById('old-country').textContent = o.countryName + ' (' + o.countryCode + ') — ' + (o.city || '');
       document.getElementById('old-isp').textContent = (o.isp || '—') + ' ' + (o.asn || '');
-      document.getElementById('old-score').textContent = 'Fraud Score: ' + o.fraudScore + '/100';
+      document.getElementById('old-score').textContent = 'FRAUD SCORE: ' + o.fraudScore + '/100';
 
       document.getElementById('new-ip').textContent = n.ip;
-      document.getElementById('new-country').textContent = n.countryName + ' (' + n.countryCode + ') • ' + (n.city || '');
+      document.getElementById('new-country').textContent = n.countryName + ' (' + n.countryCode + ') — ' + (n.city || '');
       document.getElementById('new-isp').textContent = (n.isp || '—') + ' ' + (n.asn || '');
-      document.getElementById('new-score').textContent = 'Fraud Score: ' + n.fraudScore + '/100 (' + (n.riskLevel || '').toUpperCase() + ')';
-      document.getElementById('new-score').style.color = n.fraudScore >= 60 ? '#f87171' : n.fraudScore >= 30 ? '#fbbf24' : '#34d399';
+      document.getElementById('new-score').textContent = 'FRAUD SCORE: ' + n.fraudScore + '/100 (' + (n.riskLevel || '').toUpperCase() + ')';
 
       document.getElementById('factors-body').innerHTML = (n.factors || []).map((f) => `
-        <div class="factor">
+        <div class="factor-row">
           <span>${{f.label}}</span>
-          <strong style="font-family:monospace;color:${{f.severity === 'high' ? '#f87171' : f.severity === 'warn' ? '#fbbf24' : '#34d399'}}">${{f.points > 0 ? '+' + f.points : f.points}} pkt</strong>
+          <span class="pts">${{f.points > 0 ? '+' + f.points : f.points}} pkt</span>
         </div>
       `).join('');
     }}
@@ -1673,7 +2206,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
     async function confirmChange() {{
       await fetch('/api/confirm-ip-change?profileId=' + encodeURIComponent(PROFILE_ID), {{ method: 'POST' }});
       await loadState();
-      document.getElementById('btn-confirm').textContent = '✅ Potwierdzono! Możesz wrócić do przeglądania.';
+      document.getElementById('btn-confirm').innerHTML = '<svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span>Potwierdzono — karty odblokowane</span>';
     }}
 
     async function refreshProxy() {{

@@ -822,84 +822,127 @@ fetchIpState();
 
       shadow.innerHTML = `
         <style>
-          * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+          * {{ box-sizing: border-box; font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
+          @keyframes aether-spin {{ to {{ transform: rotate(360deg); }} }}
+          .spin {{ animation: aether-spin 0.8s linear infinite; }}
+          .lucide {{ width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }}
+          .lucide-lg {{ width: 18px; height: 18px; }}
           .backdrop {{
             position: fixed; inset: 0;
-            background: rgba(5, 5, 7, 0.86);
-            backdrop-filter: blur(8px);
+            background: rgba(4, 4, 4, 0.88);
+            backdrop-filter: blur(6px);
             display: flex; align-items: center; justify-content: center;
             padding: 20px;
           }}
           .card {{
-            width: 100%; max-width: 520px;
-            background: #101012;
-            border: 1px solid rgba(245, 158, 11, 0.55);
-            box-shadow: 0 25px 60px rgba(0,0,0,0.75), 0 0 30px rgba(245,158,11,0.18);
-            border-radius: 16px;
+            width: 100%; max-width: 540px;
+            background: #0d0d0d;
+            border: 1px solid #2e2e2e;
+            border-top: 2px solid #fafafa;
+            box-shadow: 0 24px 64px rgba(0,0,0,0.85);
+            border-radius: 12px;
             padding: 22px;
-            color: #f4f4f5;
+            color: #fafafa;
           }}
-          .hdr {{ display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }}
+          .hdr {{ display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }}
           .icon {{
-            width: 40px; height: 40px; border-radius: 10px;
-            background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245,158,11,0.4);
-            display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;
+            width: 38px; height: 38px; border-radius: 8px;
+            background: #141414; border: 1px solid #2e2e2e; color: #fafafa;
+            display: flex; align-items: center; justify-content: center; flex-shrink: 0;
           }}
-          .title {{ font-size: 16px; font-weight: 800; color: #fff; margin: 0; }}
-          .sub {{ font-size: 12px; color: #a1a1aa; margin: 3px 0 0; }}
+          .eyebrow {{
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #71717a;
+            margin: 0 0 4px;
+          }}
+          .title {{ font-size: 16px; font-weight: 600; letter-spacing: -0.02em; color: #fafafa; margin: 0; }}
+          .sub {{ font-size: 12.5px; color: #a1a1aa; margin: 4px 0 0; line-height: 1.4; }}
           .diff {{
-            display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center;
-            background: #16161a; border: 1px solid #24242b; border-radius: 12px; padding: 12px; margin: 14px 0;
+            display: grid; grid-template-columns: 1fr auto 1fr; gap: 1px;
+            background: #1f1f1f; border: 1px solid #1f1f1f; border-radius: 10px;
+            overflow: hidden; margin: 16px 0;
           }}
-          .box-label {{ font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #71717a; font-weight: 700; }}
-          .ip {{ font-family: ui-monospace, monospace; font-size: 13px; font-weight: 700; color: #fff; margin-top: 3px; }}
-          .meta {{ font-size: 11px; color: #a1a1aa; margin-top: 2px; }}
-          .arrow {{ font-size: 18px; color: #f59e0b; font-weight: 900; }}
+          .diff-pane {{ background: #141414; padding: 14px; min-width: 0; }}
+          .diff-arrow {{
+            background: #0d0d0d; padding: 0 12px;
+            display: flex; align-items: center; justify-content: center; color: #a1a1aa;
+          }}
+          .box-label {{
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #71717a; font-weight: 500;
+          }}
+          .ip {{
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 13px; font-weight: 600; color: #fafafa; margin-top: 5px; word-break: break-all;
+          }}
+          .meta {{ font-size: 11.5px; color: #a1a1aa; margin-top: 4px; line-height: 1.4; }}
           .score-pill {{
-            display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-top: 4px;
-            background: ${{newScore >= 55 ? 'rgba(239,68,68,0.18)' : newScore >= 30 ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.18)'}};
-            color: ${{newScore >= 55 ? '#f87171' : newScore >= 30 ? '#fbbf24' : '#34d399'}};
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 3px 8px; border-radius: 5px;
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10.5px; font-weight: 600; margin-top: 8px;
+            background: ${{newScore >= 55 ? '#fafafa' : '#1f1f1f'}};
+            color: ${{newScore >= 55 ? '#080808' : '#e4e4e7'}};
+            border: 1px solid ${{newScore >= 55 ? '#fafafa' : '#2e2e2e'}};
           }}
-          .question {{ font-size: 13px; font-weight: 600; color: #e4e4e7; margin: 12px 0 14px; line-height: 1.45; }}
+          .question {{ font-size: 13px; font-weight: 500; color: #d4d4d8; margin: 14px 0 16px; line-height: 1.45; }}
           .actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
           button {{
-            border: 0; border-radius: 9px; padding: 10px 14px; font-size: 12.5px; font-weight: 700;
-            cursor: pointer; transition: transform 0.12s ease, opacity 0.15s ease;
+            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+            border-radius: 8px; padding: 10px 14px; font-size: 12.5px; font-weight: 500;
+            cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
           }}
-          button:active {{ transform: scale(0.96); }}
-          .btn-confirm {{ background: #10b981; color: #042f2e; flex: 1; }}
-          .btn-confirm:hover {{ opacity: 0.92; }}
-          .btn-details {{ background: #27272a; color: #f4f4f5; border: 1px solid #3f3f46; }}
-          .btn-refresh {{ background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.4); }}
+          button:active {{ transform: scale(0.98); }}
+          button:disabled {{ opacity: 0.55; cursor: wait; }}
+          .btn-confirm {{ background: #fafafa; color: #080808; border: 1px solid #fafafa; font-weight: 600; flex: 1; min-width: 170px; }}
+          .btn-confirm:hover {{ background: #e4e4e7; border-color: #e4e4e7; }}
+          .btn-details {{ background: #141414; color: #fafafa; border: 1px solid #2e2e2e; }}
+          .btn-details:hover {{ background: #1c1c1c; border-color: #52525b; }}
+          .btn-refresh {{ background: transparent; color: #d4d4d8; border: 1px solid #2e2e2e; }}
+          .btn-refresh:hover {{ background: #141414; color: #fafafa; border-color: #52525b; }}
         </style>
         <div class="backdrop">
           <div class="card">
             <div class="hdr">
-              <div class="icon">⚠️</div>
+              <div class="icon">
+                <svg class="lucide lucide-lg" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+              </div>
               <div>
-                <h2 class="title">Wykryto zmianę IP proxy!</h2>
-                <p class="sub">Aether otworzył nową kartę ze szczegółami Fraud Analytics.</p>
+                <p class="eyebrow">Aether Guardian · Security Gate</p>
+                <h2 class="title">Wykryto zmianę IP proxy</h2>
+                <p class="sub">Otworzono osobną kartę z raportem Fraud Analytics dla nowego adresu.</p>
               </div>
             </div>
             <div class="diff">
-              <div>
+              <div class="diff-pane">
                 <div class="box-label">Poprzednie IP</div>
                 <div class="ip">${{escapeHtml(oldIp)}}</div>
-                <div class="meta">Kraj: ${{escapeHtml(oldCountry)}} • Score: ${{oldScore}}/100</div>
+                <div class="meta">Kraj: ${{escapeHtml(oldCountry)}} · Score: ${{oldScore}}/100</div>
               </div>
-              <div class="arrow">➜</div>
-              <div>
+              <div class="diff-arrow">
+                <svg class="lucide" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+              </div>
+              <div class="diff-pane">
                 <div class="box-label">Nowe IP</div>
                 <div class="ip">${{escapeHtml(newIp)}}</div>
-                <div class="meta">Kraj: ${{escapeHtml(newCountry)}} • ${{escapeHtml(newIsp)}}</div>
-                <span class="score-pill">Fraud Score: ${{newScore}}/100 ${{isProxyFlag ? '• Proxy/DC' : ''}}</span>
+                <div class="meta">Kraj: ${{escapeHtml(newCountry)}} · ${{escapeHtml(newIsp)}}</div>
+                <span class="score-pill">Fraud: ${{newScore}}/100${{isProxyFlag ? ' · Proxy/DC' : ''}}</span>
               </div>
             </div>
-            <p class="question">Czy chcesz przejść dalej na tej stronie z nowym adresem IP?</p>
+            <p class="question">Czy chcesz kontynuować sesję na tej stronie z nowym adresem IP?</p>
             <div class="actions">
-              <button id="aether-confirm-btn" class="btn-confirm">✅ Tak, przejdź dalej</button>
-              <button id="aether-details-btn" class="btn-details">📊 Karta Fraud Analytics</button>
-              <button id="aether-refresh-btn" class="btn-refresh">🔄 Odśwież Proxy</button>
+              <button id="aether-confirm-btn" class="btn-confirm">
+                <svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Tak, przejdź dalej</span>
+              </button>
+              <button id="aether-details-btn" class="btn-details">
+                <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+                <span>Fraud Analytics</span>
+              </button>
+              <button id="aether-refresh-btn" class="btn-refresh">
+                <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>Odśwież Proxy</span>
+              </button>
             </div>
           </div>
         </div>
@@ -914,7 +957,9 @@ fetchIpState();
         chrome.runtime.sendMessage({{ type: 'OPEN_DETAILS_TAB' }});
       }});
       shadow.getElementById('aether-refresh-btn').addEventListener('click', (e) => {{
-        e.target.textContent = '⏳ Odświeżanie...';
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.innerHTML = '<svg class="lucide spin" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Odświeżanie...</span>';
         chrome.runtime.sendMessage({{ type: 'REFRESH_PROXY' }}, () => {{
           removeGuard();
         }});
