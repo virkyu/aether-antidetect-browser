@@ -15,6 +15,7 @@ interface ProxyState {
   createProxy: (input: CreateProxyInput) => Promise<Proxy>;
   bulkImportProxies: (text: string) => Promise<Proxy[]>;
   deleteProxy: (id: string) => Promise<void>;
+  deleteFailedProxies: () => Promise<number>;
   checkProxy: (id: string) => Promise<ProxyCheckResult>;
   checkAllProxies: () => Promise<void>;
   openCreateModal: () => void;
@@ -83,6 +84,25 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
       set({ error: String(err) });
       throw err;
     }
+  },
+
+  deleteFailedProxies: async () => {
+    const failed = get().proxies.filter((p) => p.status === 'failed');
+    if (failed.length === 0) return 0;
+    const results = await Promise.allSettled(
+      failed.map((p) => invoke('delete_proxy', { id: p.id }).then(() => p.id))
+    );
+    const deletedIds = new Set(
+      results
+        .filter((r): r is PromiseFulfilledResult<string> => r.status === 'fulfilled')
+        .map((r) => r.value)
+    );
+    if (deletedIds.size > 0) {
+      set((state) => ({
+        proxies: state.proxies.filter((p) => !deletedIds.has(p.id)),
+      }));
+    }
+    return deletedIds.size;
   },
 
   checkProxy: async (id: string) => {

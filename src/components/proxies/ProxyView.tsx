@@ -48,6 +48,7 @@ export const ProxyView: React.FC = () => {
     createProxy,
     bulkImportProxies,
     deleteProxy,
+    deleteFailedProxies,
     checkProxy,
     checkAllProxies,
   } = useProxyStore();
@@ -73,6 +74,19 @@ export const ProxyView: React.FC = () => {
   const [bulkText, setBulkText] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'failed' | null>(null);
   const [copiedIpId, setCopiedIpId] = useState<string | null>(null);
+  const [isClearingFailed, setIsClearingFailed] = useState(false);
+
+  const handleClearFailed = async () => {
+    setIsClearingFailed(true);
+    try {
+      await deleteFailedProxies();
+      if (statusFilter === 'failed') {
+        setStatusFilter(null);
+      }
+    } finally {
+      setIsClearingFailed(false);
+    }
+  };
 
   const handleCopyExitIp = (proxyId: string, ip: string) => {
     navigator.clipboard.writeText(ip);
@@ -401,6 +415,19 @@ export const ProxyView: React.FC = () => {
             <RefreshCw className="w-3.5 h-3.5" />
             Test All
           </Button>
+          {failedCount > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleClearFailed}
+              loading={isClearingFailed}
+              className="h-8 text-xs gap-1.5 border-rose-500/30 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+              title="Remove all failed proxies"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear Failed ({failedCount})
+            </Button>
+          )}
         </div>
       </div>
 
