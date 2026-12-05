@@ -1,15 +1,30 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
+use crate::browser::cookies::{
+    cookies_from_cdp_response, take_pending_cookies, to_cdp_cookie_param, BrowserCookie,
+};
 use crate::browser::shield::{extract_chrome_major, generate_spoof_js, primary_locale};
 use crate::models::{BrowserType, FingerprintConfig, OsType};
 
+enum CdpCommand {
+    OpenTab(String),
+    Call {
+        method: String,
+        params: Value,
+        use_page_session: bool,
+        reply_tx: oneshot::Sender<Result<Value, String>>,
+    },
+}
+
 #[derive(Clone)]
 pub struct CdpCommandSender {
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::UnboundedSender<CdpCommand>,
 }
 
 impl CdpCommandSender {
@@ -19,7 +34,83 @@ impl CdpCommandSender {
     }
 
     pub fn open_tab(&self, url: &str) {
-        let _ = self.tx.send(url.to_string());
+        let _ = self.tx.send(CdpCommand::OpenTab(url.to_string()));
+    }
+
+    async fn call_raw(
+        &self,
+        method: &str,
+        params: Value,
+        use_page_session: bool,
+    ) -> Result<Value, String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(CdpCommand::Call {
+                method: method.to_string(),
+                params,
+                use_page_session,
+                reply_tx,
+            })
+            .map_err(|_| "CDP supervisor channel is not connected".to_string())?;
+
+        tokio::time::timeout(Duration::from_secs(8), reply_rx)
+            .await
+            .map_err(|_| format!("CDP command {} timed out", method))?
+            .map_err(|_| format!("CDP command {} cancelled", method))?
+    }
+
+    pub async fn get_cookies(&self) -> Result<Vec<BrowserCookie>, String> {
+        let val = match self.call_raw("Storage.getCookies", json!({}), false).await {
+            Ok(v) => v,
+            Err(_) => self.call_raw("Network.getAllCookies", json!({}), true).await?,
+        };
+        Ok(cookies_from_cdp_response(&val))
+    }
+
+    async fn send_cookie_batch(&self, params: &[Value]) -> Result<(), String> {
+        let payload = json!({ "cookies": params });
+        match self.call_raw("Storage.setCookies", payload.clone(), false).await {
+            Ok(_) => Ok(()),
+            Err(_) => {
+                self.call_raw("Network.setCookies", payload, true).await?;
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn set_cookies(&self, cookies: &[BrowserCookie]) -> Result<(usize, usize), String> {
+        if cookies.is_empty() {
+            return Ok((0, 0));
+        }
+        let params: Vec<Value> = cookies.iter().map(to_cdp_cookie_param).collect();
+        if self.send_cookie_batch(&params).await.is_ok() {
+            return Ok((params.len(), 0));
+        }
+        if params.len() == 1 {
+            return Err("Chromium rejected cookie payload".to_string());
+        }
+        // Fallback: isolate individual bad cookies so valid cookies still succeed
+        let mut imported = 0usize;
+        let mut skipped = 0usize;
+        for single in params {
+            if self.send_cookie_batch(&[single]).await.is_ok() {
+                imported += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        Ok((imported, skipped))
+    }
+
+    pub async fn clear_cookies(&self) -> Result<(), String> {
+        match self.call_raw("Storage.clearCookies", json!({}), false).await {
+            Ok(_) => Ok(()),
+            Err(_) => {
+                self.call_raw("Network.clearBrowserCookies", json!({}), true)
+                    .await?;
+                Ok(())
+            }
+        }
     }
 }
 
@@ -93,12 +184,13 @@ fn nav_platform_str(os_type: &OsType) -> &'static str {
 pub fn spawn_cdp_supervisor(
     port: u16,
     profile_id: String,
+    profile_dir: PathBuf,
     fp: FingerprintConfig,
     proxy_active: bool,
     start_url: Option<String>,
 ) -> CdpSupervisorHandle {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
-    let (open_tab_tx, mut open_tab_rx) = mpsc::unbounded_channel::<String>();
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CdpCommand>();
 
     tokio::spawn(async move {
         let client = match reqwest::Client::builder()
@@ -169,6 +261,9 @@ pub fn spawn_cdp_supervisor(
 
         let get_targets_id = 3;
         let mut startup_navigated = false;
+        let mut pending_cookies_injected = false;
+        let mut active_page_session: Option<String> = None;
+        let mut pending_calls: HashMap<i64, oneshot::Sender<Result<Value, String>>> = HashMap::new();
 
         loop {
             tokio::select! {
@@ -176,15 +271,41 @@ pub fn spawn_cdp_supervisor(
                     tracing::debug!("Shutting down CDP supervisor for profile {}", profile_id);
                     break;
                 }
-                Some(url) = open_tab_rx.recv() => {
-                    let create_cmd = make_cdp_cmd(
-                        &mut next_id,
-                        "Target.createTarget",
-                        json!({ "url": url }),
-                        None,
-                    );
-                    if ws_stream.send(Message::Text(create_cmd.into())).await.is_err() {
-                        break;
+                Some(cmd) = cmd_rx.recv() => {
+                    match cmd {
+                        CdpCommand::OpenTab(url) => {
+                            let create_cmd = make_cdp_cmd(
+                                &mut next_id,
+                                "Target.createTarget",
+                                json!({ "url": url }),
+                                None,
+                            );
+                            if ws_stream.send(Message::Text(create_cmd.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        CdpCommand::Call { method, params, use_page_session, reply_tx } => {
+                            let sid_opt = if use_page_session {
+                                match active_page_session.as_deref() {
+                                    Some(s) => Some(s),
+                                    None => {
+                                        let _ = reply_tx.send(Err("No active page session attached".to_string()));
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            let req_id = next_id;
+                            let msg_txt = make_cdp_cmd(&mut next_id, &method, params, sid_opt);
+                            pending_calls.insert(req_id, reply_tx);
+                            if ws_stream.send(Message::Text(msg_txt.into())).await.is_err() {
+                                if let Some(tx) = pending_calls.remove(&req_id) {
+                                    let _ = tx.send(Err("CDP WebSocket closed".to_string()));
+                                }
+                                break;
+                            }
+                        }
                     }
                 }
                 frame = ws_stream.next() => {
@@ -197,6 +318,24 @@ pub fn spawn_cdp_supervisor(
                     let Ok(val) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
+
+                    // Resolve awaiting RPC command if present
+                    if let Some(resp_id) = val.get("id").and_then(|v| v.as_i64()) {
+                        if let Some(tx) = pending_calls.remove(&resp_id) {
+                            if let Some(err_val) = val.get("error") {
+                                let msg = err_val
+                                    .get("message")
+                                    .and_then(|m| m.as_str())
+                                    .unwrap_or("Unknown CDP error")
+                                    .to_string();
+                                let _ = tx.send(Err(msg));
+                            } else {
+                                let res = val.get("result").cloned().unwrap_or_else(|| json!({}));
+                                let _ = tx.send(Ok(res));
+                            }
+                            continue;
+                        }
+                    }
 
                     // Handle Target.getTargets response to attach to initial page tab(s)
                     if val.get("id").and_then(|v| v.as_i64()) == Some(get_targets_id) {
@@ -218,11 +357,36 @@ pub fn spawn_cdp_supervisor(
                         continue;
                     }
 
+                    if val.get("method").and_then(|m| m.as_str()) == Some("Target.detachedFromTarget") {
+                        if val.pointer("/params/sessionId").and_then(|s| s.as_str()) == active_page_session.as_deref() {
+                            active_page_session = None;
+                        }
+                        continue;
+                    }
+
                     // Whenever any page target attaches, apply native C++ Emulation overrides + document_start shield
                     if val.get("method").and_then(|m| m.as_str()) == Some("Target.attachedToTarget") {
                         let target_type = val.pointer("/params/targetInfo/type").and_then(|t| t.as_str());
                         if target_type == Some("page") {
                             if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
+                                active_page_session = Some(sid.to_string());
+
+                                // Inject queued cookies before any page loads
+                                if !pending_cookies_injected {
+                                    pending_cookies_injected = true;
+                                    let queued = take_pending_cookies(&profile_dir).await;
+                                    if !queued.is_empty() {
+                                        let params: Vec<Value> = queued.iter().map(to_cdp_cookie_param).collect();
+                                        let set_cmd = make_cdp_cmd(
+                                            &mut next_id,
+                                            "Storage.setCookies",
+                                            json!({ "cookies": params }),
+                                            None,
+                                        );
+                                        let _ = ws_stream.send(Message::Text(set_cmd.into())).await;
+                                    }
+                                }
+
                                 let cmds = build_target_spoof_commands(
                                     &mut next_id,
                                     sid,
@@ -274,7 +438,7 @@ pub fn spawn_cdp_supervisor(
 
     CdpSupervisorHandle {
         shutdown_tx: Some(shutdown_tx),
-        cmd_sender: CdpCommandSender { tx: open_tab_tx },
+        cmd_sender: CdpCommandSender { tx: cmd_tx },
     }
 }
 

@@ -3,6 +3,11 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::browser::{
+    cookies::{
+        clear_cookie_files, export_cookies_to_netscape, parse_cookies_input, profile_data_root,
+        read_cookie_snapshot, read_pending_cookies, save_cookie_snapshot, save_pending_cookies,
+        BrowserCookie, CookieExportResult, CookieImportResult, CookieSnapshotResponse,
+    },
     guardian::GuardianProxyMeta,
     proxy_bridge::{UpstreamProxyConfig, UpstreamProxyType},
     LaunchProxyMode, ProcessManager,
@@ -742,4 +747,103 @@ impl ProfileService {
 
         Ok(result)
     }
+
+    pub async fn get_profile_cookies(&self, id: &str) -> Result<CookieSnapshotResponse, String> {
+        let profile_dir = profile_data_root(id);
+        if let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await {
+            if let Ok(live) = cdp.get_cookies().await {
+                let _ = save_cookie_snapshot(&profile_dir, &live).await;
+                return Ok(CookieSnapshotResponse {
+                    cookies: live,
+                    is_running: true,
+                    from_cache: false,
+                    has_pending: false,
+                    pending_count: 0,
+                });
+            }
+        }
+
+        let snapshot = read_cookie_snapshot(&profile_dir).await.unwrap_or_default();
+        let pending = read_pending_cookies(&profile_dir).await;
+        let pending_count = pending.len();
+        let cookies = merge_cookie_lists(snapshot, pending);
+
+        Ok(CookieSnapshotResponse {
+            cookies,
+            is_running: self.process_mgr.is_running(id).await,
+            from_cache: true,
+            has_pending: pending_count > 0,
+            pending_count,
+        })
+    }
+
+    pub async fn import_profile_cookies(
+        &self,
+        id: &str,
+        raw: &str,
+    ) -> Result<CookieImportResult, String> {
+        let (detected_format, parsed, mut skipped) = parse_cookies_input(raw)?;
+        let profile_dir = profile_data_root(id);
+
+        if let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await {
+            let (imported, cdp_skipped) = cdp.set_cookies(&parsed).await?;
+            skipped += cdp_skipped;
+            let live = cdp.get_cookies().await.unwrap_or(parsed);
+            let _ = save_cookie_snapshot(&profile_dir, &live).await;
+            return Ok(CookieImportResult {
+                imported,
+                skipped,
+                detected_format,
+                queued: false,
+                cookies: live,
+            });
+        }
+
+        let existing_pending = read_pending_cookies(&profile_dir).await;
+        let merged_pending = merge_cookie_lists(existing_pending, parsed.clone());
+        save_pending_cookies(&profile_dir, &merged_pending).await?;
+
+        let snapshot = read_cookie_snapshot(&profile_dir).await.unwrap_or_default();
+        let combined = merge_cookie_lists(snapshot, merged_pending);
+
+        Ok(CookieImportResult {
+            imported: parsed.len(),
+            skipped,
+            detected_format,
+            queued: true,
+            cookies: combined,
+        })
+    }
+
+    pub async fn clear_profile_cookies(&self, id: &str) -> Result<(), String> {
+        let profile_dir = profile_data_root(id);
+        clear_cookie_files(&profile_dir).await;
+        if let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await {
+            cdp.clear_cookies().await?;
+        }
+        Ok(())
+    }
+
+    pub async fn export_profile_cookies(&self, id: &str) -> Result<CookieExportResult, String> {
+        let snap = self.get_profile_cookies(id).await?;
+        let json = serde_json::to_string_pretty(&snap.cookies).map_err(|e| e.to_string())?;
+        let netscape = export_cookies_to_netscape(&snap.cookies);
+        Ok(CookieExportResult {
+            json,
+            netscape,
+            count: snap.cookies.len(),
+            from_cache: snap.from_cache,
+        })
+    }
+}
+
+fn merge_cookie_lists(
+    mut base: Vec<BrowserCookie>,
+    incoming: Vec<BrowserCookie>,
+) -> Vec<BrowserCookie> {
+    for c in incoming {
+        base.retain(|e| !(e.domain == c.domain && e.name == c.name && e.path == c.path));
+        base.push(c);
+    }
+    base
 }

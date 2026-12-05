@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use tauri::State;
+use crate::browser::cookies::{CookieExportResult, CookieImportResult, CookieSnapshotResponse};
 use crate::models::{BulkCreateProfilesInput, CreateProfileInput, Profile, UpdateProfileInput};
 use crate::services::ProfileService;
 
@@ -91,4 +92,37 @@ pub async fn move_profiles_to_group(
     service: State<'_, Arc<ProfileService>>,
 ) -> Result<(), String> {
     service.move_profiles_to_group(&ids, group_id, group_name).await
+}
+
+#[tauri::command]
+pub async fn get_profile_cookies(
+    id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<CookieSnapshotResponse, String> {
+    service.get_profile_cookies(&id).await
+}
+
+#[tauri::command]
+pub async fn import_profile_cookies(
+    id: String,
+    raw: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<CookieImportResult, String> {
+    service.import_profile_cookies(&id, &raw).await
+}
+
+#[tauri::command]
+pub async fn clear_profile_cookies(
+    id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<(), String> {
+    service.clear_profile_cookies(&id).await
+}
+
+#[tauri::command]
+pub async fn export_profile_cookies(
+    id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<CookieExportResult, String> {
+    service.export_profile_cookies(&id).await
 }
