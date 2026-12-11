@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use tauri::State;
+use crate::browser::cdp::BrowserTabInfo;
 use crate::browser::cookies::{CookieExportResult, CookieImportResult, CookieSnapshotResponse};
 use crate::models::{BulkCreateProfilesInput, CreateProfileInput, Profile, UpdateProfileInput};
 use crate::services::ProfileService;
@@ -125,4 +126,48 @@ pub async fn export_profile_cookies(
     service: State<'_, Arc<ProfileService>>,
 ) -> Result<CookieExportResult, String> {
     service.export_profile_cookies(&id).await
+}
+
+#[tauri::command]
+pub async fn get_profile_tabs(
+    id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<Vec<BrowserTabInfo>, String> {
+    service.get_profile_tabs(&id).await
+}
+
+#[tauri::command]
+pub async fn open_profile_url(
+    id: String,
+    url: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<String, String> {
+    service.open_profile_url(&id, &url).await
+}
+
+#[tauri::command]
+pub async fn activate_profile_tab(
+    id: String,
+    target_id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<(), String> {
+    service.activate_profile_tab(&id, &target_id).await
+}
+
+#[tauri::command]
+pub async fn close_profile_tab(
+    id: String,
+    target_id: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<(), String> {
+    service.close_profile_tab(&id, &target_id).await
+}
+
+#[tauri::command]
+pub async fn bulk_open_url(
+    ids: Vec<String>,
+    url: String,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<usize, String> {
+    service.bulk_open_url(&ids, &url).await
 }

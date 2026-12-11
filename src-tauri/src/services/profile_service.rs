@@ -3,6 +3,7 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::browser::{
+    cdp::{normalize_navigation_url, BrowserTabInfo},
     cookies::{
         clear_cookie_files, export_cookies_to_netscape, parse_cookies_input, profile_data_root,
         read_cookie_snapshot, read_pending_cookies, save_cookie_snapshot, save_pending_cookies,
@@ -971,6 +972,75 @@ impl ProfileService {
 
     pub async fn clear_activity_logs(&self) -> Result<(), String> {
         clear_activity_logs_db(&self.pool).await
+    }
+
+    pub async fn get_profile_tabs(&self, id: &str) -> Result<Vec<BrowserTabInfo>, String> {
+        let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await else {
+            return Ok(Vec::new());
+        };
+        cdp.list_tabs().await
+    }
+
+    pub async fn open_profile_url(&self, id: &str, raw_url: &str) -> Result<String, String> {
+        let cdp = self
+            .process_mgr
+            .get_active_cdp_sender(id)
+            .await
+            .ok_or_else(|| "Profile is not running".to_string())?;
+        let normalized = normalize_navigation_url(raw_url)?;
+        let tid = cdp.open_tab_async(&normalized).await?;
+        self.log_event(
+            "Tab Opened",
+            "profile",
+            Some(id),
+            Some(id),
+            Some(normalized),
+            "success",
+        )
+        .await;
+        Ok(tid)
+    }
+
+    pub async fn activate_profile_tab(&self, id: &str, target_id: &str) -> Result<(), String> {
+        let cdp = self
+            .process_mgr
+            .get_active_cdp_sender(id)
+            .await
+            .ok_or_else(|| "Profile is not running".to_string())?;
+        cdp.activate_tab(target_id).await
+    }
+
+    pub async fn close_profile_tab(&self, id: &str, target_id: &str) -> Result<(), String> {
+        let cdp = self
+            .process_mgr
+            .get_active_cdp_sender(id)
+            .await
+            .ok_or_else(|| "Profile is not running".to_string())?;
+        cdp.close_tab(target_id).await
+    }
+
+    pub async fn bulk_open_url(&self, ids: &[String], raw_url: &str) -> Result<usize, String> {
+        let normalized = normalize_navigation_url(raw_url)?;
+        let mut opened = 0usize;
+        for id in ids {
+            if let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await {
+                if cdp.open_tab_async(&normalized).await.is_ok() {
+                    opened += 1;
+                }
+            }
+        }
+        if opened > 0 {
+            self.log_event(
+                "Bulk URL Launched",
+                "profile",
+                None,
+                Some(&format!("{} windows", opened)),
+                Some(normalized),
+                "success",
+            )
+            .await;
+        }
+        Ok(opened)
     }
 
     async fn log_event(

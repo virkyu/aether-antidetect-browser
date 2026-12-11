@@ -29,6 +29,7 @@ import { useProxyStore } from '../../stores/proxyStore';
 import { useFolderStore } from '../../stores/folderStore';
 import { randomizeFingerprint } from '../../lib/fingerprintGenerator';
 import { CookieVaultPanel } from './CookieVaultPanel';
+import { ProfileTabsPanel } from './ProfileTabsPanel';
 import type { Profile } from '../../types/profile';
 
 interface ProfileDetailViewProps {
@@ -312,7 +313,10 @@ ${profile.fingerprint.userAgent}`;
       </div>
 
       {/* SECTION 0.5: Live Cookie & Session Vault (CDP + Queued Import) */}
-      <CookieVaultPanel key={profile.id} profile={profile} onStartProfile={startProfile} />
+      <CookieVaultPanel key={`cookies-${profile.id}`} profile={profile} onStartProfile={startProfile} />
+
+      {/* SECTION 0.6: Live Browser Tabs & Quick URL Launcher */}
+      <ProfileTabsPanel key={`tabs-${profile.id}`} profile={profile} onStartProfile={startProfile} />
 
       {/* SECTION 1: 1. Dane osobowe / Dane profilu */}
       <div className="bg-[#111111] border border-[#1e1e1e] rounded-xl p-4 sm:p-5 space-y-4 shadow-xs">

@@ -1,4 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,6 +12,36 @@ use crate::browser::cookies::{
 };
 use crate::browser::shield::{extract_chrome_major, generate_spoof_js, primary_locale};
 use crate::models::{BrowserType, FingerprintConfig, OsType};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabInfo {
+    pub target_id: String,
+    pub title: String,
+    pub url: String,
+}
+
+pub fn normalize_navigation_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL cannot be empty".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("file:")
+    {
+        return Err("Unsupported or unsafe URL scheme".to_string());
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Ok(trimmed.to_string())
+    } else if trimmed.contains("://") {
+        Err("Only http:// and https:// URLs are supported".to_string())
+    } else {
+        Ok(format!("https://{}", trimmed))
+    }
+}
 
 enum CdpCommand {
     OpenTab(String),
@@ -111,6 +142,74 @@ impl CdpCommandSender {
                 Ok(())
             }
         }
+    }
+
+    pub async fn list_tabs(&self) -> Result<Vec<BrowserTabInfo>, String> {
+        let val = self.call_raw("Target.getTargets", json!({}), false).await?;
+        let Some(infos) = val.get("targetInfos").and_then(|v| v.as_array()) else {
+            return Ok(Vec::new());
+        };
+        let mut tabs = Vec::new();
+        for info in infos {
+            if info.get("type").and_then(|t| t.as_str()) != Some("page") {
+                continue;
+            }
+            let Some(target_id) = info.get("targetId").and_then(|t| t.as_str()) else {
+                continue;
+            };
+            let url = info
+                .get("url")
+                .and_then(|u| u.as_str())
+                .unwrap_or("")
+                .to_string();
+            if url.starts_with("devtools://") || url.starts_with("chrome-extension://") {
+                continue;
+            }
+            let title = info
+                .get("title")
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            tabs.push(BrowserTabInfo {
+                target_id: target_id.to_string(),
+                title,
+                url,
+            });
+        }
+        Ok(tabs)
+    }
+
+    pub async fn open_tab_async(&self, raw_url: &str) -> Result<String, String> {
+        let clean_url = normalize_navigation_url(raw_url)?;
+        let val = self
+            .call_raw("Target.createTarget", json!({ "url": clean_url }), false)
+            .await?;
+        let tid = val
+            .get("targetId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        Ok(tid)
+    }
+
+    pub async fn activate_tab(&self, target_id: &str) -> Result<(), String> {
+        self.call_raw(
+            "Target.activateTarget",
+            json!({ "targetId": target_id }),
+            false,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn close_tab(&self, target_id: &str) -> Result<(), String> {
+        self.call_raw(
+            "Target.closeTarget",
+            json!({ "targetId": target_id }),
+            false,
+        )
+        .await?;
+        Ok(())
     }
 }
 
@@ -519,4 +618,29 @@ fn build_target_spoof_commands(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_navigation_url() {
+        assert_eq!(
+            normalize_navigation_url("whoer.net").unwrap(),
+            "https://whoer.net"
+        );
+        assert_eq!(
+            normalize_navigation_url("  https://browserleaks.com/ip  ").unwrap(),
+            "https://browserleaks.com/ip"
+        );
+        assert_eq!(
+            normalize_navigation_url("http://127.0.0.1:8080/test").unwrap(),
+            "http://127.0.0.1:8080/test"
+        );
+        assert!(normalize_navigation_url("").is_err());
+        assert!(normalize_navigation_url("javascript:alert(1)").is_err());
+        assert!(normalize_navigation_url("data:text/html,hi").is_err());
+        assert!(normalize_navigation_url("file:///C:/Windows").is_err());
+    }
 }

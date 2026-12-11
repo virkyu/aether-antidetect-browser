@@ -1,4 +1,5 @@
 import React, { useMemo, useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import {
   Search,
   Play,
@@ -100,6 +101,22 @@ export const ProfileTable: React.FC = () => {
   const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
   const [rowFolderMenuId, setRowFolderMenuId] = useState<string | null>(null);
   const [bulkFolderOpen, setBulkFolderOpen] = useState(false);
+  const [bulkUrl, setBulkUrl] = useState('');
+  const [isOpeningBulkUrl, setIsOpeningBulkUrl] = useState(false);
+
+  const handleBulkOpenUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkUrl.trim()) return;
+    setIsOpeningBulkUrl(true);
+    try {
+      await invoke<number>('bulk_open_url', { ids: selectedIds, url: bulkUrl.trim() });
+      setBulkUrl('');
+    } catch (err) {
+      console.error('Bulk open URL failed:', err);
+    } finally {
+      setIsOpeningBulkUrl(false);
+    }
+  };
 
   const getFolderColor = (groupId?: string) => {
     if (!groupId) return '#71717a';
@@ -273,7 +290,7 @@ export const ProfileTable: React.FC = () => {
     try {
       await startProfile(id);
     } catch (err: any) {
-      alert(`Błąd uruchamiania profilu:\n${err?.message || String(err)}`);
+      alert(`Failed to launch profile:\n${err?.message || String(err)}`);
     }
   };
 
@@ -282,7 +299,7 @@ export const ProfileTable: React.FC = () => {
     try {
       await cloneProfile(id);
     } catch (err: any) {
-      alert(`Błąd duplikowania profilu:\n${err?.message || String(err)}`);
+      alert(`Failed to duplicate profile:\n${err?.message || String(err)}`);
     }
   };
 
@@ -751,6 +768,29 @@ export const ProfileTable: React.FC = () => {
               <Square className="w-3.5 h-3.5" />
               Stop Selected
             </Button>
+
+            {/* Bulk Open URL in Selected Running Windows */}
+            <form onSubmit={handleBulkOpenUrl} className="flex items-center gap-1.5">
+              <Input
+                type="text"
+                value={bulkUrl}
+                onChange={(e) => setBulkUrl(e.target.value)}
+                placeholder="Open URL in running..."
+                className="h-7 w-44 text-xs font-mono"
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                loading={isOpeningBulkUrl}
+                disabled={!bulkUrl.trim()}
+                className="h-7 text-xs px-2.5 gap-1"
+                title="Open URL across all selected running profiles"
+              >
+                <Globe className="w-3 h-3" />
+                <span>Open</span>
+              </Button>
+            </form>
 
             {/* Bulk Move to Folder */}
             <div className="relative" onClick={(e) => e.stopPropagation()}>
