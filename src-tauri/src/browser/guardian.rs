@@ -658,7 +658,7 @@ fn build_reqwest_client_for_upstream(
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .pool_idle_timeout(Duration::from_secs(15))
-        .user_agent("Aether-Guardian/1.0.7");
+        .user_agent("Aether-Guardian/1.0.8");
 
     if let Some(cfg) = upstream {
         let scheme = match cfg.kind {
@@ -764,13 +764,13 @@ pub fn compute_fraud_analytics(
     if !proxy_used {
         score += 22;
         factors.push(FraudFactor {
-            label: "Brak podpiętego proxy (Połączenie bezpośrednie / Real IP)".to_string(),
+            label: "No proxy attached (Direct Connection / Real IP)".to_string(),
             points: 22,
             severity: "warn".to_string(),
         });
     } else {
         factors.push(FraudFactor {
-            label: "Ruch izolowany przez tunel proxy + lokalny Proxy Bridge".to_string(),
+            label: "Traffic isolated via proxy tunnel + local Proxy Bridge".to_string(),
             points: 0,
             severity: "good".to_string(),
         });
@@ -779,7 +779,7 @@ pub fn compute_fraud_analytics(
     if is_proxy {
         score += 32;
         factors.push(FraudFactor {
-            label: "Wykryto sygnaturę Proxy / VPN w bazie threat-intel".to_string(),
+            label: "Proxy / VPN signature detected in threat-intel database".to_string(),
             points: 32,
             severity: "high".to_string(),
         });
@@ -788,7 +788,7 @@ pub fn compute_fraud_analytics(
     if is_hosting {
         score += 26;
         factors.push(FraudFactor {
-            label: "ASN typu Hosting / Datacenter / VPS (wyższe ryzyko banów kont)".to_string(),
+            label: "Hosting / Datacenter / VPS ASN (higher account ban risk)".to_string(),
             points: 26,
             severity: "high".to_string(),
         });
@@ -803,7 +803,7 @@ pub fn compute_fraud_analytics(
     if !is_hosting && DATACENTER_KEYWORDS.iter().any(|k| combined_org.contains(k)) {
         score += 20;
         factors.push(FraudFactor {
-            label: "Wykryto infrastrukturę chmurową / serwerownię po nazwie ISP/ASN".to_string(),
+            label: "Cloud / datacenter infrastructure detected via ISP/ASN name".to_string(),
             points: 20,
             severity: "warn".to_string(),
         });
@@ -812,7 +812,7 @@ pub fn compute_fraud_analytics(
     if is_mobile {
         score -= 5;
         factors.push(FraudFactor {
-            label: "Sieć komórkowa (Mobile Carrier IP — wysoka reputacja zaufania)".to_string(),
+            label: "Mobile network (Carrier IP — high trust reputation)".to_string(),
             points: -5,
             severity: "good".to_string(),
         });
@@ -823,13 +823,13 @@ pub fn compute_fraud_analytics(
     if !country_matches {
         score += 18;
         factors.push(FraudFactor {
-            label: format!("Niezgodny kraj wyjścia: wykryto {} zamiast oczekiwanego {}", country_code, exp),
+            label: format!("Exit country mismatch: detected {} instead of expected {}", country_code, exp),
             points: 18,
             severity: "warn".to_string(),
         });
     } else if exp != "ALL" && !exp.is_empty() {
         factors.push(FraudFactor {
-            label: format!("Kraj wyjścia {} zgodny z oczekiwanym ({})", country_code, exp),
+            label: format!("Exit country {} matches expected ({})", country_code, exp),
             points: 0,
             severity: "good".to_string(),
         });
@@ -840,7 +840,7 @@ pub fn compute_fraud_analytics(
         score += 14;
         factors.push(FraudFactor {
             label: format!(
-                "Niezgodność strefy czasowej: profil ma '{}', a IP '{}'",
+                "Timezone mismatch: profile uses '{}', while IP resolves to '{}'",
                 profile_timezone, ip_timezone
             ),
             points: 14,
@@ -848,7 +848,7 @@ pub fn compute_fraud_analytics(
         });
     } else if !ip_timezone.is_empty() {
         factors.push(FraudFactor {
-            label: format!("Strefa czasowa profilu ({}) spójna z lokalizacją IP", ip_timezone),
+            label: format!("Profile timezone ({}) matches IP location", ip_timezone),
             points: 0,
             severity: "good".to_string(),
         });
@@ -876,7 +876,7 @@ async fn inspect_ip_and_fraud(
     let proxy_used = upstream.is_some();
     let proxy_title = proxy_meta
         .map(|m| m.title.clone())
-        .unwrap_or_else(|| "Direct Connection (Brak Proxy)".to_string());
+        .unwrap_or_else(|| "Direct Connection (No Proxy)".to_string());
     let proxy_id = proxy_meta.map(|m| m.proxy_id.clone());
     let has_rotation_url = proxy_meta
         .and_then(|m| m.rotation_url.as_ref())
@@ -1022,7 +1022,7 @@ async fn inspect_ip_and_fraud(
     }
 
     error_report(
-        "Nie udało się połączyć z API sprawdzania IP przez wybrane proxy (Sprawdź czy proxy żyje lub użyj Odśwież Proxy)".to_string(),
+        "Failed to reach IP check API via the selected proxy (verify proxy health or click Refresh Proxy)".to_string(),
         proxy_used,
         proxy_id,
         proxy_title,
@@ -1044,11 +1044,11 @@ fn error_report(
     IpCheckReport {
         ip: "Offline / Timeout".to_string(),
         country_code: "??".to_string(),
-        country_name: "Brak połączenia".to_string(),
+        country_name: "Disconnected".to_string(),
         region: String::new(),
         city: String::new(),
         timezone: String::new(),
-        isp: "Błąd połączenia proxy".to_string(),
+        isp: "Proxy connection error".to_string(),
         org: String::new(),
         asn: String::new(),
         reverse_dns: String::new(),
@@ -1567,7 +1567,7 @@ fn render_start_html(
 
     format!(
         r##"<!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -2254,15 +2254,15 @@ fn render_start_html(
       <div class="actions">
         <button class="btn" id="btn-recheck" onclick="runCheck()">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
-          <span>Sprawdź IP</span>
+          <span>Check IP</span>
         </button>
         <button class="btn btn-white" id="btn-refresh" onclick="refreshProxy()">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-          <span>Odśwież Proxy</span>
+          <span>Refresh Proxy</span>
         </button>
-        <button class="btn" onclick="simulateIpChange()" title="Symuluj zmianę IP w trakcie sesji">
+        <button class="btn" onclick="simulateIpChange()" title="Simulate mid-session IP change">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>
-          <span>Test alertu</span>
+          <span>Test Alert</span>
         </button>
       </div>
     </header>
@@ -2271,13 +2271,13 @@ fn render_start_html(
       <div class="notice-left">
         <svg class="lucide" style="margin-top:2px;" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
         <div>
-          <div class="notice-title" id="mismatch-title">Niezgodność kraju wyjściowego</div>
+          <div class="notice-title" id="mismatch-title">Exit Country Mismatch</div>
           <div class="notice-desc" id="mismatch-desc"></div>
         </div>
       </div>
       <button class="btn btn-white" onclick="refreshProxy()">
         <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-        <span>Odśwież Proxy</span>
+        <span>Refresh Proxy</span>
       </button>
     </div>
 
@@ -2289,8 +2289,8 @@ fn render_start_html(
             <span>Exit IP Telemetry</span>
           </div>
           <div class="ip-row">
-            <span class="ip-value" id="ip-addr">Sprawdzanie...</span>
-            <button class="icon-btn" id="btn-copy-ip" onclick="copyCurrentIp()" title="Kopiuj IP">
+            <span class="ip-value" id="ip-addr">Checking...</span>
+            <button class="icon-btn" id="btn-copy-ip" onclick="copyCurrentIp()" title="Copy IP">
               <svg class="lucide" id="copy-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
             </button>
             <span class="tag" id="country-pill">--</span>
@@ -2298,7 +2298,7 @@ fn render_start_html(
           </div>
           <div class="loc-line">
             <svg class="lucide" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
-            <span id="location-sub">Pobieranie danych sieciowych oraz Fraud Analytics...</span>
+            <span id="location-sub">Fetching network telemetry &amp; Fraud Analytics...</span>
           </div>
         </div>
 
@@ -2321,7 +2321,7 @@ fn render_start_html(
         <div class="t-cell">
           <div class="t-label">
             <svg class="lucide" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
-            <span>Kraj i region</span>
+            <span>Country &amp; Region</span>
           </div>
           <div class="t-val" id="val-country">—</div>
           <div class="t-sub" id="val-city">—</div>
@@ -2345,7 +2345,7 @@ fn render_start_html(
         <div class="t-cell">
           <div class="t-label">
             <svg class="lucide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <span>Strefa czasowa</span>
+            <span>Timezone</span>
           </div>
           <div class="t-val" id="val-tz">—</div>
           <div class="t-sub" id="val-tz-match">—</div>
@@ -2357,17 +2357,17 @@ fn render_start_html(
       <div class="section-head">
         <div class="section-title">
           <svg class="lucide" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
-          <span>Przełącznik i rotacja Proxy</span>
+          <span>Proxy Switcher &amp; Rotation</span>
         </div>
         <span class="section-note">Hot-swap bez restartu okna</span>
       </div>
       <div class="proxy-controls">
         <select id="proxy-select" class="select-input">
-          <option value="">Ładowanie listy proxy...</option>
+          <option value="">Loading saved proxies...</option>
         </select>
         <button class="btn btn-white" onclick="switchSelectedProxy()">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
-          <span>Przełącz i sprawdź</span>
+          <span>Switch &amp; Check</span>
         </button>
         <button class="btn" onclick="refreshProxy()">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
@@ -2380,12 +2380,12 @@ fn render_start_html(
       <div class="section-head">
         <div class="section-title">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
-          <span>Składowe Fraud Analytics</span>
+          <span>Fraud Analytics Breakdown</span>
         </div>
         <span class="section-note" id="checked-at">--:--:--</span>
       </div>
       <div class="factors" id="factors-list">
-        <div class="factor-row"><span>Oczekiwanie na analizę...</span></div>
+        <div class="factor-row"><span>Awaiting analysis...</span></div>
       </div>
     </section>
 
@@ -2393,22 +2393,22 @@ fn render_start_html(
       <div class="section-head">
         <div class="section-title">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
-          <span>Ostatnie adresy IP</span>
+          <span>Recent Exit IPs</span>
           <span class="tag" id="history-count">0</span>
         </div>
         <div class="history-tools">
           <div class="seg-control" role="tablist">
-            <button type="button" class="seg-btn active" id="hist-scope-all" onclick="setHistoryScope('all')">Wszystkie profile</button>
-            <button type="button" class="seg-btn" id="hist-scope-profile" onclick="setHistoryScope('profile')">Ten profil</button>
+            <button type="button" class="seg-btn active" id="hist-scope-all" onclick="setHistoryScope('all')">All Profiles</button>
+            <button type="button" class="seg-btn" id="hist-scope-profile" onclick="setHistoryScope('profile')">This Profile</button>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-clear-history" onclick="clearIpHistory()" title="Wyczyść zapisaną historię IP">
+          <button type="button" class="btn btn-sm" id="btn-clear-history" onclick="clearIpHistory()" title="Clear saved IP history">
             <svg class="lucide" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
-            <span>Wyczyść</span>
+            <span>Clear</span>
           </button>
         </div>
       </div>
       <div class="history-list" id="history-list">
-        <div class="hist-empty">Ładowanie historii IP...</div>
+        <div class="hist-empty">Loading IP history...</div>
       </div>
     </section>
 
@@ -2420,7 +2420,7 @@ fn render_start_html(
         <a class="ext-link" href="https://pixelscan.net/" target="_blank" rel="noreferrer">pixelscan <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
         <a class="ext-link" href="https://abrahamjuliot.github.io/creepjs/" target="_blank" rel="noreferrer">creepjs <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
       </div>
-      <span class="section-note">AETHER GUARDIAN v1.0.7</span>
+      <span class="section-note">AETHER GUARDIAN v1.0.8</span>
     </footer>
   </div>
 
@@ -2455,11 +2455,11 @@ fn render_start_html(
         d.getMonth() === now.getMonth() &&
         d.getDate() === now.getDate();
       if (sameDay) {{
-        return d.toLocaleTimeString('pl-PL', {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }});
+        return d.toLocaleTimeString('en-US', {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }});
       }}
       const day = String(d.getDate()).padStart(2, '0');
       const month = String(d.getMonth() + 1).padStart(2, '0');
-      const hm = d.toLocaleTimeString('pl-PL', {{ hour: '2-digit', minute: '2-digit' }});
+      const hm = d.toLocaleTimeString('en-US', {{ hour: '2-digit', minute: '2-digit' }});
       return day + '.' + month + ' ' + hm;
     }}
 
@@ -2501,7 +2501,7 @@ fn render_start_html(
       if (countEl) countEl.textContent = String(historyEntries.length);
 
       if (!historyEntries.length) {{
-        container.innerHTML = '<div class="hist-empty">Brak zapisanych adresów IP w historii.</div>';
+        container.innerHTML = '<div class="hist-empty">No IP history recorded yet.</div>';
         return;
       }}
 
@@ -2512,30 +2512,30 @@ fn render_start_html(
         const scoreCls = score >= 55 ? 'hist-badge solid' : 'hist-badge';
         const netTag = e.isHosting ? 'DC' : e.isProxy ? 'PROXY' : e.isMobile ? 'MOBILE' : e.proxyUsed ? 'RES/ISP' : 'DIRECT';
         const srcTag = e.source === 'auto-change'
-          ? '<span class="hist-badge">ZMIANA</span>'
+          ? '<span class="hist-badge">CHANGED</span>'
           : e.source === 'refresh'
-            ? '<span class="hist-badge">ROTACJA</span>'
+            ? '<span class="hist-badge">ROTATED</span>'
             : '';
         const activeTag = isCurrent
-          ? '<span class="hist-badge solid">AKTYWNE</span>'
+          ? '<span class="hist-badge solid">ACTIVE</span>'
           : isSameIpNow
-            ? '<span class="hist-badge">TO SAMO IP</span>'
+            ? '<span class="hist-badge">SAME IP</span>'
             : '';
         const repeatTag = Number(e.seenCount || 1) > 1
           ? '<span class="hist-badge">' + esc(e.seenCount) + 'x</span>'
           : '';
         const locMain = (e.countryCode || '--') + ' · ' + (e.countryName || 'Nieznany');
-        const locSub = e.city || 'Brak miasta';
+        const locSub = e.city || 'Unknown city';
         const metaMain = (e.isp || 'Nieznany ISP') + ' (' + netTag + ')';
-        const metaParts = [e.proxyTitle || 'Brak proxy'];
-        if (historyScope === 'all' && e.profileName) metaParts.push('Profil: ' + e.profileName);
-        const fullTime = new Date(e.checkedAt).toLocaleString('pl-PL');
+        const metaParts = [e.proxyTitle || 'Direct'];
+        if (historyScope === 'all' && e.profileName) metaParts.push('Profile: ' + e.profileName);
+        const fullTime = new Date(e.checkedAt).toLocaleString('en-US');
 
         return `
           <div class="hist-row ${{isCurrent ? 'is-current' : ''}}">
             <div class="hist-ip-wrap">
               <span class="hist-ip">${{esc(e.ip)}}</span>
-              <button type="button" class="hist-copy" onclick="copyHistoryIp(${{idx}}, this)" title="Kopiuj IP">${{ICON_COPY}}</button>
+              <button type="button" class="hist-copy" onclick="copyHistoryIp(${{idx}}, this)" title="Copy IP">${{ICON_COPY}}</button>
               ${{activeTag}}
               ${{srcTag}}
               ${{repeatTag}}
@@ -2607,12 +2607,12 @@ fn render_start_html(
       if (!r.countryMatchesExpected && !r.error) {{
         banner.style.display = 'flex';
         document.getElementById('mismatch-title').textContent =
-          'Kraj wyjścia ' + r.countryCode + ' nie zgadza się z oczekiwanym (' + r.expectedCountry + ')';
+          'Exit country ' + r.countryCode + ' does not match expected (' + r.expectedCountry + ')';
         document.getElementById('mismatch-desc').textContent =
-          'Wykryto ' + r.countryName + '. Kliknij Odśwież Proxy lub przełącz na inny serwer z listy poniżej.';
+          'Detected ' + r.countryName + '. Click Refresh Proxy or switch to another server below.';
       }} else if (r.error) {{
         banner.style.display = 'flex';
-        document.getElementById('mismatch-title').textContent = 'Błąd połączenia przez proxy';
+        document.getElementById('mismatch-title').textContent = 'Proxy connection error';
         document.getElementById('mismatch-desc').textContent = r.error;
       }} else {{
         banner.style.display = 'none';
@@ -2628,19 +2628,19 @@ fn render_start_html(
       document.getElementById('fraud-meter').style.width = score + '%';
 
       document.getElementById('val-country').textContent = r.countryName + ' (' + r.countryCode + ')';
-      document.getElementById('val-city').textContent = [r.city, r.region].filter(Boolean).join(', ') || 'Brak danych lokalizacji';
+      document.getElementById('val-city').textContent = [r.city, r.region].filter(Boolean).join(', ') || 'No location data';
 
       document.getElementById('val-proxy-status').textContent =
         (r.isProxy ? 'Flagged Proxy/VPN' : 'Clean IP Flag') + (r.isHosting ? ' / Hosting' : r.isMobile ? ' / Mobile' : ' / ISP');
-      document.getElementById('val-proxy-name').textContent = r.proxyTitle || 'Brak przypisanego proxy';
+      document.getElementById('val-proxy-name').textContent = r.proxyTitle || 'No proxy assigned';
 
       document.getElementById('val-isp').textContent = r.isp || r.org || '—';
-      document.getElementById('val-asn').textContent = r.asn || 'Brak ASN';
+      document.getElementById('val-asn').textContent = r.asn || 'No ASN';
 
       document.getElementById('val-tz').textContent = r.timezone || '—';
       document.getElementById('val-tz-match').textContent = r.timezoneMatchesProfile
-        ? 'Zgodna z profilem (' + r.profileTimezone + ')'
-        : 'Niezgodna (profil: ' + r.profileTimezone + ')';
+        ? 'Matches profile (' + r.profileTimezone + ')'
+        : 'Mismatch (profile: ' + r.profileTimezone + ')';
 
       document.getElementById('checked-at').textContent = 'CHECKED ' + new Date(r.checkedAt).toLocaleTimeString();
 
@@ -2654,7 +2654,7 @@ fn render_start_html(
               ${{icon}}
               <span>${{esc(f.label)}}</span>
             </div>
-            <span class="${{ptsCls}}">${{f.points > 0 ? '+' + f.points : f.points}} pkt</span>
+            <span class="${{ptsCls}}">${{f.points > 0 ? '+' + f.points : f.points}} pts</span>
           </div>
         `;
       }}).join('');
@@ -2669,13 +2669,13 @@ fn render_start_html(
         const sel = document.getElementById('proxy-select');
         const list = data.proxies || [];
         if (list.length === 0) {{
-          sel.innerHTML = '<option value="">Brak zapisanych proxy w bazie Aether</option>';
+          sel.innerHTML = '<option value="">No saved proxies in Aether</option>';
           return;
         }}
         sel.innerHTML = list.map((p) => {{
           const cc = p.countryCode ? ' [' + p.countryCode + ']' : '';
           const ip = p.exitIp ? ' (' + p.exitIp + ')' : '';
-          const cur = p.isCurrent ? ' [AKTYWNE]' : '';
+          const cur = p.isCurrent ? ' [ACTIVE]' : '';
           return `<option value="${{esc(p.id)}}" ${{p.isCurrent ? 'selected' : ''}}>${{esc(p.title)}} (${{esc(p.protocol.toUpperCase())}})${{esc(cc)}}${{esc(ip)}}${{cur}}</option>`;
         }}).join('');
       }} catch (_) {{}}
@@ -2684,7 +2684,7 @@ fn render_start_html(
     async function runCheck() {{
       const btn = document.getElementById('btn-recheck');
       btn.disabled = true;
-      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Sprawdzanie...</span>';
+      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Checking...</span>';
       try {{
         const res = await fetch('/api/check?profileId=' + encodeURIComponent(PROFILE_ID));
         const report = await res.json();
@@ -2694,19 +2694,19 @@ fn render_start_html(
         renderReport(report);
         await loadIpHistory();
       }} catch (err) {{
-        document.getElementById('ip-addr').textContent = 'Błąd sprawdzania';
-        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Nie udało się pobrać raportu');
+        document.getElementById('ip-addr').textContent = 'Check failed';
+        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Failed to fetch report');
       }} finally {{
         btn.disabled = false;
-        btn.innerHTML = ICON_ACTIVITY + '<span>Sprawdź IP</span>';
+        btn.innerHTML = ICON_ACTIVITY + '<span>Check IP</span>';
       }}
     }}
 
     async function refreshProxy(newProxyId) {{
       const btn = document.getElementById('btn-refresh');
       btn.disabled = true;
-      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Odświeżanie...</span>';
-      document.getElementById('ip-addr').textContent = 'Łączenie...';
+      btn.innerHTML = ICON_REFRESH_SPIN + '<span>Refreshing...</span>';
+      document.getElementById('ip-addr').textContent = 'Connecting...';
       try {{
         const res = await fetch('/api/refresh-proxy?profileId=' + encodeURIComponent(PROFILE_ID), {{
           method: 'POST',
@@ -2720,11 +2720,11 @@ fn render_start_html(
         renderReport(report);
         await Promise.all([loadProxiesDropdown(), loadIpHistory()]);
       }} catch (err) {{
-        document.getElementById('ip-addr').textContent = 'Błąd proxy';
-        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Nie udało się odświeżyć proxy');
+        document.getElementById('ip-addr').textContent = 'Proxy error';
+        document.getElementById('location-sub').textContent = String((err && err.message) || err || 'Failed to refresh proxy');
       }} finally {{
         btn.disabled = false;
-        btn.innerHTML = ICON_REFRESH + '<span>Odśwież Proxy</span>';
+        btn.innerHTML = ICON_REFRESH + '<span>Refresh Proxy</span>';
       }}
     }}
 
@@ -2757,11 +2757,11 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
     let pid_json = serde_json::to_string(profile_id).unwrap_or_else(|_| "\"\"".to_string());
     format!(
         r##"<!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Zmiana IP Proxy — Aether Guardian</title>
+  <title>Proxy IP Changed — Aether Guardian</title>
   <style>
     :root {{
       --bg: #080808; --surface: #0d0d0d; --surface-2: #141414;
@@ -2803,8 +2803,8 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
       <div class="hdr-l">
         <svg class="lucide" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
         <div>
-          <h1>Wykryto zmianę adresu IP</h1>
-          <p>Zweryfikuj parametry nowego IP i Fraud Score przed kontynuacją sesji.</p>
+          <h1>Proxy IP Change Detected</h1>
+          <p>Verify the new IP telemetry and Fraud Score before continuing your session.</p>
         </div>
       </div>
       <span id="status-badge" class="badge">PENDING_CONFIRM</span>
@@ -2812,7 +2812,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
 
     <div class="compare">
       <div class="side">
-        <div class="k">Poprzednie IP</div>
+        <div class="k">Previous IP</div>
         <div class="ip" id="old-ip">—</div>
         <div class="row" id="old-country">—</div>
         <div class="row" id="old-isp">—</div>
@@ -2822,7 +2822,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
         <svg class="lucide" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
       </div>
       <div class="side">
-        <div class="k">Nowe IP</div>
+        <div class="k">New IP</div>
         <div class="ip" id="new-ip">—</div>
         <div class="row" id="new-country">—</div>
         <div class="row" id="new-isp">—</div>
@@ -2831,22 +2831,22 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
     </div>
 
     <div class="factors">
-      <div class="k">Fraud Analytics — Składowe nowego IP</div>
-      <div id="factors-body" style="display:flex;flex-direction:column;gap:6px;">Ładowanie...</div>
+      <div class="k">Fraud Analytics — New IP Factors</div>
+      <div id="factors-body" style="display:flex;flex-direction:column;gap:6px;">Loading...</div>
     </div>
 
     <div class="actions">
       <button class="btn btn-white" id="btn-confirm" onclick="confirmChange()">
         <svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-        <span>Akceptuję nowe IP i przechodzę dalej</span>
+        <span>Accept New IP &amp; Continue</span>
       </button>
       <button class="btn" onclick="refreshProxy()">
         <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-        <span>Odśwież Proxy</span>
+        <span>Refresh Proxy</span>
       </button>
       <button class="btn" onclick="window.location.href='http://127.0.0.1:{gport}/start?profileId=' + encodeURIComponent(PROFILE_ID)">
         <svg class="lucide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-        <span>Panel główny</span>
+        <span>Main Panel</span>
       </button>
     </div>
   </div>
@@ -2885,7 +2885,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
       document.getElementById('factors-body').innerHTML = (n.factors || []).map((f) => `
         <div class="factor-row">
           <span>${{f.label}}</span>
-          <span class="pts">${{f.points > 0 ? '+' + f.points : f.points}} pkt</span>
+          <span class="pts">${{f.points > 0 ? '+' + f.points : f.points}} pts</span>
         </div>
       `).join('');
     }}
@@ -2893,7 +2893,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
     async function confirmChange() {{
       await fetch('/api/confirm-ip-change?profileId=' + encodeURIComponent(PROFILE_ID), {{ method: 'POST' }});
       await loadState();
-      document.getElementById('btn-confirm').innerHTML = '<svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span>Potwierdzono — karty odblokowane</span>';
+      document.getElementById('btn-confirm').innerHTML = '<svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span>Confirmed — tabs unlocked</span>';
     }}
 
     async function refreshProxy() {{

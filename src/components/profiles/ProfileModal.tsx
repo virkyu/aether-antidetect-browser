@@ -474,7 +474,7 @@ export const ProfileModal: React.FC = () => {
                       }}
                       className="h-8 text-xs"
                     >
-                      Anuluj
+                      Cancel
                     </Button>
                   </div>
 
@@ -515,7 +515,7 @@ export const ProfileModal: React.FC = () => {
                       {/* Custom color picker */}
                       <label
                         className="relative w-5 h-5 rounded-full border border-white/40 flex items-center justify-center cursor-pointer overflow-hidden"
-                        title="Wybierz dowolny kolor"
+                        title="Pick custom color"
                         style={{ backgroundColor: newFolderColor }}
                       >
                         <Pipette className="w-2.5 h-2.5 text-white mix-blend-difference" />
@@ -830,7 +830,7 @@ export const ProfileModal: React.FC = () => {
               {webrtcPolicy === 'default' && (
                 <div className="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-2">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                  <span>WebRTC „Default” może ujawnić prawdziwe IP bez proxy (Aether automatycznie wymusza bezpieczny tryb, gdy przypięte jest proxy).</span>
+                  <span>WebRTC "Default" may leak your real IP when no proxy is set (Aether enforces a safe mode automatically whenever a proxy is attached).</span>
                 </div>
               )}
 

@@ -110,8 +110,8 @@ export const FolderModal: React.FC<FolderModalProps> = ({
       title={isEditing ? t.folders.editFolder : t.folders.createFolder}
       description={
         isEditing
-          ? 'Dostosuj nazwę, własny kolor oraz ikonę folderu profili.'
-          : 'Utwórz nowy folder z własnym kolorem i ikoną, aby wygodnie grupować profile.'
+          ? 'Customize the name, color, and icon for this profile folder.'
+          : 'Create a new folder with a custom color and icon to organize your profiles.'
       }
       maxWidth="md"
     >
@@ -125,7 +125,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
         {/* Folder Name & Icon Selector */}
         <div>
           <label className="block text-xs font-medium text-foreground mb-1.5">
-            {t.folders.folderName} & Ikona
+            {t.folders.folderName} & Icon
           </label>
           <div className="flex items-center gap-2">
             <div className="flex items-center justify-center w-10 h-9 rounded-lg border border-border bg-muted/40 text-lg shrink-0">
@@ -201,7 +201,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
           <div className="flex items-center gap-2.5 pt-1">
             <label
               className="relative w-8 h-8 rounded-lg border border-border flex items-center justify-center cursor-pointer overflow-hidden shadow-xs hover:border-primary/60 transition-colors"
-              title="Wybierz dowolny własny kolor (Color Picker)"
+              title="Pick any custom color (Color Picker)"
               style={{ backgroundColor: selectedColor }}
             >
               <Pipette className="w-3.5 h-3.5 text-white mix-blend-difference" />
@@ -222,7 +222,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
                 className="h-8 text-xs font-mono uppercase"
               />
               <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                Dowolny HEX
+                Custom HEX
               </span>
             </div>
           </div>
@@ -231,7 +231,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
         {/* Live Preview Card with Real Glow Effect */}
         <div className="p-3.5 rounded-xl border border-border bg-[#0e0e0e] flex items-center justify-between gap-3 shadow-inner">
           <div className="flex items-center gap-2.5">
-            <span className="text-xs text-muted-foreground font-medium">Podgląd:</span>
+            <span className="text-xs text-muted-foreground font-medium">Preview:</span>
             <span
               className="inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold border transition-all"
               style={{
@@ -242,12 +242,12 @@ export const FolderModal: React.FC<FolderModalProps> = ({
               }}
             >
               <span>{selectedIcon}</span>
-              <span>{name.trim() || 'Nazwa folderu'}</span>
+              <span>{name.trim() || 'Folder name'}</span>
             </span>
           </div>
 
           <span className="text-[10px] font-mono text-zinc-500">
-            3 profile
+            3 profiles
           </span>
         </div>
 
@@ -269,10 +269,10 @@ export const FolderModal: React.FC<FolderModalProps> = ({
 
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={onClose} className="text-xs">
-              Anuluj
+              Cancel
             </Button>
             <Button type="submit" variant="default" size="sm" className="text-xs px-4 font-semibold">
-              {isEditing ? 'Zapisz zmiany' : t.folders.createFolder}
+              {isEditing ? 'Save Changes' : t.folders.createFolder}
             </Button>
           </div>
         </div>

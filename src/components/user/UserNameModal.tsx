@@ -42,7 +42,7 @@ export const UserNameModal: React.FC = () => {
 
     const trimmed = inputVal.trim();
     if (!trimmed) {
-      setError('Wpisz swoje imię, aby kontynuować');
+      setError('Enter your name to continue');
       return;
     }
 
@@ -68,11 +68,11 @@ export const UserNameModal: React.FC = () => {
               </div>
               <div>
                 <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
-                  Jak masz na imię?
+                  What is your name?
                   <Sparkles className="w-4 h-4 text-amber-400" />
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                  Witaj w Aether Antidetect Suite! Podaj swoje imię, aby rozpocząć pracę.
+                  Welcome to Aether Antidetect Suite! Enter your name to get started.
                 </DialogDescription>
               </div>
             </div>
@@ -80,7 +80,7 @@ export const UserNameModal: React.FC = () => {
 
           <div className="space-y-3 pt-1">
             <label className="text-xs font-medium text-foreground block">
-              Twoje imię
+              Your Name
             </label>
             <Input
               autoFocus
@@ -89,7 +89,7 @@ export const UserNameModal: React.FC = () => {
                 setInputVal(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="np. Kuba, Alex, Michał..."
+              placeholder="e.g. Alex, Jordan, Sam..."
               icon={<User className="w-4 h-4" />}
               error={error ?? undefined}
               className="h-10 text-xs bg-background"
@@ -105,7 +105,7 @@ export const UserNameModal: React.FC = () => {
                 htmlFor="askStartup"
                 className="text-[11px] text-muted-foreground cursor-pointer select-none leading-none"
               >
-                Pytaj o imię przy każdym uruchomieniu aplikacji
+                Ask for my name every time the app starts
               </label>
             </div>
           </div>
@@ -119,7 +119,7 @@ export const UserNameModal: React.FC = () => {
                 onClick={closeNamePrompt}
                 className="h-9 text-xs"
               >
-                Anuluj
+                Cancel
               </Button>
             ) : null}
             <Button
@@ -129,7 +129,7 @@ export const UserNameModal: React.FC = () => {
               disabled={!inputVal.trim()}
               className="h-9 px-5 text-xs font-semibold"
             >
-              Zatwierdź
+              Confirm
             </Button>
           </DialogFooter>
         </form>

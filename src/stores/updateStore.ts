@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 
-export const APP_VERSION = '1.0.7';
+export const APP_VERSION = '1.0.8';
 const GITHUB_LATEST_API =
   'https://api.github.com/repos/virkyu/aether-antidetect-browser/releases/latest';
 const GITHUB_RELEASES_PAGE =
@@ -125,7 +125,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         latestVersion: '1.0.5',
         tagName: 'v1.0.5',
         name: 'Aether Browser v1.0.5 (Preview)',
-        body: 'Nowe animacje interfejsu, konfiguracja losowania odcisku cyfrowego oraz usprawnienia stabilności.',
+        body: 'New UI animations, fingerprint randomization presets, and stability improvements.',
         htmlUrl: GITHUB_RELEASES_PAGE,
         downloadUrl: GITHUB_RELEASES_PAGE,
         publishedAt: new Date().toISOString(),

@@ -300,10 +300,10 @@ export const BulkCreateModal: React.FC = () => {
           <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <span className="text-foreground font-medium block">
-              Domyślne ustawienia z Ustawień aktywne ({defaultProfileSettings.webrtcPolicy === 'disabled' ? 'WebRTC Blocked' : 'WebRTC Non-Proxied UDP Off'}, Canvas: {defaultProfileSettings.canvasNoise}, {defaultProfileSettings.timezoneMode === 'random' ? 'Losowa strefa' : defaultProfileSettings.timezone})
+              Default Settings Preset Active ({defaultProfileSettings.webrtcPolicy === 'disabled' ? 'WebRTC Blocked' : 'WebRTC Non-Proxied UDP Off'}, Canvas: {defaultProfileSettings.canvasNoise}, {defaultProfileSettings.timezoneMode === 'random' ? 'Random timezone' : defaultProfileSettings.timezone})
             </span>
             <span>
-              Każdy wygenerowany profil otrzymuje unikalny User-Agent, hardware (CPU/RAM), indywidualne ziarno Canvas/WebGL/Audio oraz własny katalog danych.
+              Each generated profile receives a unique User-Agent, hardware profile (CPU/RAM), individual Canvas/WebGL/Audio seed, and isolated user data directory.
             </span>
           </div>
         </div>

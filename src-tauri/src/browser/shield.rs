@@ -909,31 +909,31 @@ fetchIpState();
               </div>
               <div>
                 <p class="eyebrow">Aether Guardian · Security Gate</p>
-                <h2 class="title">Wykryto zmianę IP proxy</h2>
-                <p class="sub">Otworzono osobną kartę z raportem Fraud Analytics dla nowego adresu.</p>
+                <h2 class="title">Proxy IP Change Detected</h2>
+                <p class="sub">A separate tab with the full Fraud Analytics report for the new address has been opened.</p>
               </div>
             </div>
             <div class="diff">
               <div class="diff-pane">
-                <div class="box-label">Poprzednie IP</div>
+                <div class="box-label">Previous IP</div>
                 <div class="ip">${{escapeHtml(oldIp)}}</div>
-                <div class="meta">Kraj: ${{escapeHtml(oldCountry)}} · Score: ${{oldScore}}/100</div>
+                <div class="meta">Country: ${{escapeHtml(oldCountry)}} · Score: ${{oldScore}}/100</div>
               </div>
               <div class="diff-arrow">
                 <svg class="lucide" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </div>
               <div class="diff-pane">
-                <div class="box-label">Nowe IP</div>
+                <div class="box-label">New IP</div>
                 <div class="ip">${{escapeHtml(newIp)}}</div>
-                <div class="meta">Kraj: ${{escapeHtml(newCountry)}} · ${{escapeHtml(newIsp)}}</div>
+                <div class="meta">Country: ${{escapeHtml(newCountry)}} · ${{escapeHtml(newIsp)}}</div>
                 <span class="score-pill">Fraud: ${{newScore}}/100${{isProxyFlag ? ' · Proxy/DC' : ''}}</span>
               </div>
             </div>
-            <p class="question">Czy chcesz kontynuować sesję na tej stronie z nowym adresem IP?</p>
+            <p class="question">Do you want to continue your session on this page with the new IP address?</p>
             <div class="actions">
               <button id="aether-confirm-btn" class="btn-confirm">
                 <svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-                <span>Tak, przejdź dalej</span>
+                <span>Yes, Continue</span>
               </button>
               <button id="aether-details-btn" class="btn-details">
                 <svg class="lucide" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
@@ -941,7 +941,7 @@ fetchIpState();
               </button>
               <button id="aether-refresh-btn" class="btn-refresh">
                 <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-                <span>Odśwież Proxy</span>
+                <span>Refresh Proxy</span>
               </button>
             </div>
           </div>
@@ -959,7 +959,7 @@ fetchIpState();
       shadow.getElementById('aether-refresh-btn').addEventListener('click', (e) => {{
         const btn = e.currentTarget;
         btn.disabled = true;
-        btn.innerHTML = '<svg class="lucide spin" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Odświeżanie...</span>';
+        btn.innerHTML = '<svg class="lucide spin" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Refreshing...</span>';
         chrome.runtime.sendMessage({{ type: 'REFRESH_PROXY' }}, () => {{
           removeGuard();
         }});
