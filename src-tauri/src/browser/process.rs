@@ -7,6 +7,7 @@ use tokio::process::Child;
 use tokio::sync::Mutex;
 
 use crate::browser::cdp::{spawn_cdp_supervisor, CdpCommandSender, CdpSupervisorHandle};
+use crate::browser::cookies::save_cookie_snapshot;
 use crate::browser::fingerprint::{
     build_cli_arguments, create_proxy_auth_extension, detect_chromium_executable,
 };
@@ -299,6 +300,7 @@ impl ProcessManager {
         let cdp_supervisor = spawn_cdp_supervisor(
             port,
             profile_id.to_string(),
+            profile_dir.clone(),
             fp.clone(),
             has_proxy,
             start_url_string,
@@ -326,10 +328,21 @@ impl ProcessManager {
     }
 
     pub async fn stop_profile(&self, profile_id: &str) -> Result<u64, String> {
-        let mut sessions = self.sessions.lock().await;
+        let removed = {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(profile_id)
+        };
 
-        if let Some(mut session) = sessions.remove(profile_id) {
+        if let Some(mut session) = removed {
             let duration = session.started_at.elapsed().as_secs();
+
+            // Best-effort snapshot of live decrypted cookies before tearing down Chromium
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(1200), async {
+                if let Ok(cookies) = session.cdp_supervisor.cmd_sender.get_cookies().await {
+                    let _ = save_cookie_snapshot(&session.profile_dir, &cookies).await;
+                }
+            })
+            .await;
 
             session.cdp_supervisor.stop();
             if let Some(ref mut bridge) = session.proxy_bridge {
@@ -348,6 +361,16 @@ impl ProcessManager {
         } else {
             Err("Profile is not actively running".to_string())
         }
+    }
+
+    pub async fn get_active_cdp_sender(&self, profile_id: &str) -> Option<CdpCommandSender> {
+        if !self.is_running(profile_id).await {
+            return None;
+        }
+        let sessions = self.sessions.lock().await;
+        sessions
+            .get(profile_id)
+            .map(|s| s.cdp_supervisor.cmd_sender.clone())
     }
 
     pub async fn is_running(&self, profile_id: &str) -> bool {

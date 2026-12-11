@@ -1,4 +1,5 @@
 pub mod cdp;
+pub mod cookies;
 pub mod fingerprint;
 pub mod guardian;
 pub mod process;
