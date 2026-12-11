@@ -30,7 +30,7 @@ import { Badge } from '../ui/Badge';
 import { Switch } from '../ui/Switch';
 import { Select } from '../ui/Select';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../ui/Card';
-import { useUIStore, THEME_OPTIONS } from '../../stores/uiStore';
+import { useUIStore, THEME_OPTIONS, APP_STYLE_OPTIONS, type RadiusStyle } from '../../stores/uiStore';
 import { useUserStore } from '../../stores/userStore';
 import { useUpdateStore, APP_VERSION } from '../../stores/updateStore';
 import { useFolderStore } from '../../stores/folderStore';
@@ -47,6 +47,10 @@ export const SettingsView: React.FC = () => {
     zoomLevel,
     setZoom,
     resetZoom,
+    appStyle,
+    setAppStyle,
+    radiusStyle,
+    setRadiusStyle,
     themeColor,
     setThemeColor,
     fingerprintRandomizePrefs,
@@ -215,17 +219,17 @@ export const SettingsView: React.FC = () => {
                 value={expectedCountry}
                 onChange={(val) => setExpectedCountry(String(val))}
                 options={[
-                  { value: 'PL', label: '🇵🇱 Polska (PL)' },
-                  { value: 'DE', label: '🇩🇪 Niemcy (DE)' },
-                  { value: 'GB', label: '🇬🇧 Wielka Brytania (GB)' },
-                  { value: 'US', label: '🇺🇸 USA (US)' },
-                  { value: 'NL', label: '🇳🇱 Holandia (NL)' },
-                  { value: 'FR', label: '🇫🇷 Francja (FR)' },
-                  { value: 'CZ', label: '🇨🇿 Czechy (CZ)' },
-                  { value: 'ES', label: '🇪🇸 Hiszpania (ES)' },
-                  { value: 'IT', label: '🇮🇹 Włochy (IT)' },
-                  { value: 'UA', label: '🇺🇦 Ukraina (UA)' },
-                  { value: 'ALL', label: '🌍 Dowolny kraj (Wyłącz alert kraju)' },
+                  { value: 'PL', label: '🇵🇱 Poland (PL)' },
+                  { value: 'DE', label: '🇩🇪 Germany (DE)' },
+                  { value: 'GB', label: '🇬🇧 United Kingdom (GB)' },
+                  { value: 'US', label: '🇺🇸 United States (US)' },
+                  { value: 'NL', label: '🇳🇱 Netherlands (NL)' },
+                  { value: 'FR', label: '🇫🇷 France (FR)' },
+                  { value: 'CZ', label: '🇨🇿 Czechia (CZ)' },
+                  { value: 'ES', label: '🇪🇸 Spain (ES)' },
+                  { value: 'IT', label: '🇮🇹 Italy (IT)' },
+                  { value: 'UA', label: '🇺🇦 Ukraine (UA)' },
+                  { value: 'ALL', label: '🌍 Any Country (Disable country alert)' },
                 ]}
                 triggerClassName="h-8.5 text-xs"
               />
@@ -829,53 +833,203 @@ export const SettingsView: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* Theme Accent Color */}
+      {/* Appearance & Surface Styles Studio */}
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <CardTitle className="text-xs font-semibold flex items-center gap-2">
               <Palette className="w-4 h-4 text-foreground" />
-              {t.settings.themeTitle}
+              {language === 'pl' ? 'Style interfejsu i motywy' : 'Interface Styles & Themes'}
             </CardTitle>
             <Badge variant="outline" className="text-xs font-mono flex items-center gap-1.5 px-2.5 py-0.5">
               <span
-                className="w-2.5 h-2.5 rounded-full inline-block border border-black/20"
-                style={{ backgroundColor: THEME_OPTIONS.find((th) => th.id === themeColor)?.color || '#ffffff' }}
+                className="w-2.5 h-2.5 rounded-full inline-block border border-border"
+                style={{
+                  backgroundColor:
+                    APP_STYLE_OPTIONS.find((s) => s.id === appStyle)?.preview.primary || '#ffffff',
+                }}
               />
-              {t.settings[THEME_OPTIONS.find((th) => th.id === themeColor)?.nameKey || 'themeDefault']}
+              <span>
+                {(() => {
+                  const st = APP_STYLE_OPTIONS.find((s) => s.id === appStyle);
+                  return st ? (language === 'pl' ? st.label : st.labelEn) : 'Obsidian Noir';
+                })()}
+              </span>
             </Badge>
           </div>
           <CardDescription className="text-[11px]">
-            {t.settings.themeDesc}
+            {language === 'pl'
+              ? 'Wybierz kompletny styl kolorystyczny aplikacji (ciemne i jasne palety), promień zaokrągleń oraz opcjonalny akcent.'
+              : 'Pick a complete dark or light surface style, corner radius feel, and optional primary accent.'}
           </CardDescription>
         </CardHeader>
 
-        <CardContent>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-            {THEME_OPTIONS.map((theme) => {
-              const isSelected = themeColor === theme.id;
+        <CardContent className="space-y-5">
+          {/* 8 Complete Visual Surface Style Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {APP_STYLE_OPTIONS.map((styleOpt) => {
+              const isSelected = appStyle === styleOpt.id;
               return (
                 <button
-                  key={theme.id}
-                  onClick={() => setThemeColor(theme.id)}
-                  className={`group flex items-center gap-2.5 p-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-all duration-150 ease-out active:scale-[0.96] hover:-translate-y-0.5 ${
+                  key={styleOpt.id}
+                  type="button"
+                  onClick={() => setAppStyle(styleOpt.id)}
+                  className={cn(
+                    'group flex flex-col text-left rounded-xl border p-2.5 transition-all duration-150 cursor-pointer hover:-translate-y-0.5 active:scale-[0.98]',
                     isSelected
-                      ? 'border-primary bg-muted/80 text-foreground ring-1 ring-primary shadow-xs font-semibold'
-                      : 'border-border bg-card/60 text-muted-foreground hover:bg-muted/40 hover:text-foreground'
-                  }`}
+                      ? 'border-primary bg-accent/80 ring-1 ring-primary shadow-sm'
+                      : 'border-border bg-card/60 hover:bg-secondary/60'
+                  )}
                 >
-                  <span
-                    className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center border border-white/20 shadow-xs transition-transform duration-200 group-hover:scale-110"
-                    style={{ backgroundColor: theme.color }}
+                  {/* Miniature Wireframe Preview */}
+                  <div
+                    className="w-full h-16 rounded-lg border overflow-hidden flex mb-2.5"
+                    style={{
+                      backgroundColor: styleOpt.preview.bg,
+                      borderColor: styleOpt.preview.border,
+                    }}
                   >
-                    {isSelected && (
-                      <Check className={`w-2.5 h-2.5 ${theme.id === 'default' ? 'text-black' : 'text-white'} stroke-[3] animate-checkbox-pop`} />
-                    )}
-                  </span>
-                  <span className="truncate">{t.settings[theme.nameKey]}</span>
+                    <div
+                      className="w-8 h-full border-r flex flex-col gap-1 p-1.5"
+                      style={{
+                        backgroundColor: styleOpt.preview.sidebar,
+                        borderColor: styleOpt.preview.border,
+                      }}
+                    >
+                      <div
+                        className="w-full h-2 rounded-xs"
+                        style={{ backgroundColor: styleOpt.preview.primary }}
+                      />
+                      <div
+                        className="w-full h-1.5 rounded-xs opacity-35"
+                        style={{ backgroundColor: styleOpt.preview.text }}
+                      />
+                      <div
+                        className="w-4/5 h-1.5 rounded-xs opacity-20"
+                        style={{ backgroundColor: styleOpt.preview.text }}
+                      />
+                    </div>
+                    <div className="flex-1 p-1.5 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="h-1.5 w-8 rounded-xs opacity-60"
+                          style={{ backgroundColor: styleOpt.preview.text }}
+                        />
+                        <span
+                          className="h-2 w-4 rounded-xs"
+                          style={{ backgroundColor: styleOpt.preview.primary }}
+                        />
+                      </div>
+                      <div
+                        className="flex-1 rounded border p-1 flex flex-col justify-center gap-1"
+                        style={{
+                          backgroundColor: styleOpt.preview.card,
+                          borderColor: styleOpt.preview.border,
+                        }}
+                      >
+                        <div
+                          className="h-1.5 w-3/4 rounded-xs opacity-70"
+                          style={{ backgroundColor: styleOpt.preview.text }}
+                        />
+                        <div
+                          className="h-1 w-1/2 rounded-xs opacity-35"
+                          style={{ backgroundColor: styleOpt.preview.text }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 w-full">
+                    <span className="text-xs font-semibold text-foreground truncate">
+                      {language === 'pl' ? styleOpt.label : styleOpt.labelEn}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[9.5px] font-mono uppercase px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
+                        {styleOpt.mode}
+                      </span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
+                    </div>
+                  </div>
+                  <p className="text-[10.5px] text-muted-foreground mt-1 line-clamp-2 leading-snug">
+                    {language === 'pl' ? styleOpt.desc : styleOpt.descEn}
+                  </p>
                 </button>
               );
             })}
+          </div>
+
+          {/* Corner Radius Preset + Accent Override Row */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border">
+            <div className="space-y-2">
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                {language === 'pl' ? 'Geometria i zaokrąglenia' : 'Corner Radius Feel'}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'sharp', label: language === 'pl' ? 'Ostre (4px)' : 'Sharp (4px)' },
+                  { id: 'balanced', label: language === 'pl' ? 'Klasyczne (8px)' : 'Balanced (8px)' },
+                  { id: 'soft', label: language === 'pl' ? 'Miękkie (14px)' : 'Soft (14px)' },
+                ] as Array<{ id: RadiusStyle; label: string }>).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setRadiusStyle(r.id)}
+                    className={cn(
+                      'h-8 px-2.5 rounded-md border text-[11px] font-mono transition-colors cursor-pointer',
+                      radiusStyle === r.id
+                        ? 'border-primary bg-accent text-foreground font-semibold'
+                        : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-secondary/60'
+                    )}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                {language === 'pl' ? 'Nadpisanie koloru akcentu' : 'Accent Color Override'}
+              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                {THEME_OPTIONS.map((theme) => {
+                  const isSelected = themeColor === theme.id;
+                  const label =
+                    theme.id === 'default'
+                      ? language === 'pl'
+                        ? 'Auto (Styl)'
+                        : 'Auto (Style)'
+                      : t.settings[theme.nameKey];
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => setThemeColor(theme.id)}
+                      title={label}
+                      className={cn(
+                        'h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all',
+                        isSelected
+                          ? 'border-primary bg-accent text-foreground ring-1 ring-primary font-semibold'
+                          : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-secondary/60'
+                      )}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0 border border-border flex items-center justify-center"
+                        style={{
+                          backgroundColor:
+                            theme.id === 'default'
+                              ? APP_STYLE_OPTIONS.find((s) => s.id === appStyle)?.preview.primary || '#ffffff'
+                              : theme.color,
+                        }}
+                      >
+                        {isSelected && <Check className="w-2 h-2 text-black/80 stroke-[3]" />}
+                      </span>
+                      <span className="truncate max-w-[80px]">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>

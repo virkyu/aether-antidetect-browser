@@ -22,6 +22,8 @@ import {
   Sparkles,
   X,
   ExternalLink,
+  Palette,
+  Check,
 } from 'lucide-react';
 import gsap from 'gsap';
 import aetherLogo from '../../assets/logo.png';
@@ -32,6 +34,7 @@ import { useProfileStore } from '../../stores/profileStore';
 import { useProxyStore } from '../../stores/proxyStore';
 import { useUserStore } from '../../stores/userStore';
 import { useUpdateStore } from '../../stores/updateStore';
+import { useUIStore, APP_STYLE_OPTIONS } from '../../stores/uiStore';
 import { cn } from '../../lib/utils';
 
 export type NavTab = 
@@ -125,6 +128,28 @@ export const AppShell: React.FC<AppShellProps> = ({
   const favoriteCount = profiles.filter((p) => p.isFavorite).length;
   const proxiedCount = profiles.filter((p) => !!p.proxyId).length;
   const { t, language, setLanguage } = useTranslation();
+  const { appStyle, setAppStyle } = useUIStore();
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const styleMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (styleMenuRef.current && !styleMenuRef.current.contains(e.target as Node)) {
+        setStyleMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStyleMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const activeStyleMeta = APP_STYLE_OPTIONS.find((s) => s.id === appStyle) ?? APP_STYLE_OPTIONS[0];
 
   const navItems = [
     { id: 'profiles' as NavTab, label: t.nav.allProfiles, icon: Users, count: profiles.length },
@@ -138,14 +163,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 w-full h-full flex overflow-hidden bg-[#0a0a0a] text-foreground select-none">
-      {/* Canonical dark sidebar matching mockup */}
+    <div className="fixed inset-0 w-full h-full flex overflow-hidden bg-background text-foreground select-none">
+      {/* Theme-aware Sidebar */}
       <aside
-        className={`flex flex-col border-r border-[#1a1a1a] bg-[#0a0a0a] transition-all duration-200 z-20 shrink-0 ${
+        className={`flex flex-col border-r border-border bg-card transition-all duration-200 z-20 shrink-0 ${
           collapsed ? 'w-16' : 'w-60 xl:w-64'
         }`}
       >
-        {/* Brand / Logo lockup matching user image */}
+        {/* Brand / Logo lockup */}
         <div className="flex items-center justify-between px-4 pt-5 pb-4 shrink-0">
           <div className="flex items-center gap-3.5 overflow-hidden">
             <img
@@ -158,10 +183,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             />
             {!collapsed && (
               <div className="flex flex-col truncate select-none">
-                <span className="text-[20px] font-black tracking-wider text-white uppercase leading-none font-sans">
+                <span className="text-[20px] font-black tracking-wider text-foreground uppercase leading-none font-sans">
                   Aether
                 </span>
-                <span className="text-[11.5px] font-extrabold text-white tracking-[0.28em] uppercase leading-none mt-2 opacity-95">
+                <span className="text-[11.5px] font-extrabold text-foreground tracking-[0.28em] uppercase leading-none mt-2 opacity-90">
                   Antidetect
                 </span>
               </div>
@@ -171,8 +196,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             variant="ghost"
             size="icon"
             onClick={() => setCollapsed(!collapsed)}
-            className="group h-8 w-8 text-zinc-500 hover:text-white hover:bg-[#181818] shrink-0 ml-1"
-            title={collapsed ? 'Rozwiń pasek boczny' : 'Zwiń pasek boczny'}
+            className="group h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent shrink-0 ml-1"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? (
               <ChevronRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
@@ -226,20 +251,20 @@ export const AppShell: React.FC<AppShellProps> = ({
                 className={cn(
                   'group relative flex items-center w-full h-8.5 px-3 rounded-md text-xs font-medium justify-start transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer',
                   active
-                    ? 'bg-[#181818] text-white font-semibold border border-[#2a2a2a] shadow-xs'
-                    : 'text-zinc-400 hover:text-white hover:bg-[#141414] hover:translate-x-0.5'
+                    ? 'bg-accent text-foreground font-semibold border border-border shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-secondary/70 hover:translate-x-0.5'
                 )}
                 title={collapsed ? item.label : undefined}
               >
                 {active && (
                   <span className="absolute left-0.5 top-1/2 -translate-y-1/2 w-0.5 h-4 rounded-full bg-primary animate-in fade-in-0 zoom-in-95" />
                 )}
-                <Icon className={cn('w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110', active ? 'text-primary' : 'text-zinc-500 group-hover:text-zinc-300')} />
+                <Icon className={cn('w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110', active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground')} />
                 {!collapsed && (
                   <span className="ml-2.5 truncate text-left flex-1">{item.label}</span>
                 )}
                 {!collapsed && item.count !== undefined && (
-                  <span className="ml-auto text-[11px] font-mono text-zinc-500 font-medium">
+                  <span className="ml-auto text-[11px] font-mono text-muted-foreground font-medium">
                     {item.count}
                   </span>
                 )}
@@ -250,7 +275,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Bottom System Monitor */}
         {!collapsed && (
-          <div className="p-3 border-t border-[#1a1a1a] bg-[#0a0a0a] space-y-1.5 shrink-0">
+          <div className="p-3 border-t border-border bg-card space-y-1.5 shrink-0">
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <span className="relative flex h-3.5 w-3.5 items-center justify-center">
@@ -275,9 +300,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Main View Area */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[#0a0a0a] overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden">
         {/* Top Header */}
-        <header className="h-14 px-5 sm:px-6 border-b border-[#1a1a1a] flex items-center justify-between shrink-0 bg-[#0a0a0a]/90 backdrop-blur-xs gap-4">
+        <header className="h-14 px-5 sm:px-6 border-b border-border flex items-center justify-between shrink-0 bg-background/90 backdrop-blur-xs gap-4 relative z-30">
           <div className="flex items-center gap-3.5 min-w-0">
             {collapsed ? (
               <img
@@ -345,15 +370,99 @@ export const AppShell: React.FC<AppShellProps> = ({
               </span>
             </Button>
 
+            {/* Quick 1-Click Style Switcher */}
+            <div ref={styleMenuRef} className="relative">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setStyleMenuOpen((o) => !o)}
+                className="group h-8 px-2.5 text-xs font-medium gap-1.5 border-border hover:bg-secondary/60 transition-all"
+                title={language === 'pl' ? 'Zmień styl interfejsu' : 'Switch interface style'}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-border shrink-0"
+                  style={{ backgroundColor: activeStyleMeta.preview.primary }}
+                />
+                <Palette className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+                <span className="hidden lg:inline font-mono text-[11px] text-foreground">
+                  {language === 'pl' ? activeStyleMeta.label : activeStyleMeta.labelEn}
+                </span>
+              </Button>
+
+              {styleMenuOpen && (
+                <div className="absolute right-0 top-full mt-2 w-72 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl p-2 z-50 animate-in fade-in-0 zoom-in-95">
+                  <div className="px-2 py-1.5 border-b border-border mb-1.5 flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                      {language === 'pl' ? 'Styl interfejsu' : 'Interface Style'}
+                    </span>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {APP_STYLE_OPTIONS.length} {language === 'pl' ? 'motywów' : 'presets'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1 max-h-80 overflow-y-auto">
+                    {APP_STYLE_OPTIONS.map((opt) => {
+                      const selected = appStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setAppStyle(opt.id);
+                            setStyleMenuOpen(false);
+                          }}
+                          className={cn(
+                            'w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer border',
+                            selected
+                              ? 'bg-accent border-primary/50 text-foreground font-semibold'
+                              : 'border-transparent hover:bg-secondary/70 text-foreground/90'
+                          )}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-7 h-5 rounded border shrink-0 flex overflow-hidden"
+                              style={{
+                                backgroundColor: opt.preview.bg,
+                                borderColor: opt.preview.border,
+                              }}
+                            >
+                              <span
+                                className="w-2 h-full"
+                                style={{ backgroundColor: opt.preview.sidebar }}
+                              />
+                              <span className="flex-1 flex items-center justify-center">
+                                <span
+                                  className="w-2.5 h-2 rounded-xs"
+                                  style={{ backgroundColor: opt.preview.primary }}
+                                />
+                              </span>
+                            </span>
+                            <span className="truncate">
+                              {language === 'pl' ? opt.label : opt.labelEn}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[9.5px] font-mono uppercase px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
+                              {opt.mode}
+                            </span>
+                            {selected && <Check className="w-3.5 h-3.5 text-primary" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Language Switcher */}
             <Button
               variant="outline"
               size="sm"
               onClick={() => setLanguage(language === 'pl' ? 'en' : 'pl')}
               className="group h-8 px-2.5 text-xs font-semibold gap-1.5 border-border hover:bg-secondary/60 transition-all"
-              title={language === 'pl' ? 'Switch to English' : 'Przełącz na polski'}
+              title={language === 'pl' ? 'Switch to English' : 'Switch to Polish'}
             >
-              <Globe className="w-3.5 h-3.5 text-zinc-400 transition-transform duration-500 ease-out group-hover:rotate-180 group-hover:text-foreground" />
+              <Globe className="w-3.5 h-3.5 text-muted-foreground transition-transform duration-500 ease-out group-hover:rotate-180 group-hover:text-foreground" />
               <span className="font-mono text-[11px] font-bold text-foreground">
                 {language.toUpperCase()}
               </span>
@@ -391,7 +500,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Floating Animated Update Notification Toast */}
         {updateInfo?.updateAvailable && !dismissed && (
-          <div className="fixed bottom-5 right-5 z-50 w-96 max-w-[calc(100vw-2.5rem)] rounded-xl border border-primary/40 bg-[#111111]/95 backdrop-blur-md p-4 shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 zoom-in-95 animate-glow-border">
+          <div className="fixed bottom-5 right-5 z-50 w-96 max-w-[calc(100vw-2.5rem)] rounded-xl border border-primary/40 bg-popover/95 backdrop-blur-md p-4 shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 zoom-in-95 animate-glow-border">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0 mt-0.5">
                 <Download className="w-4 h-4 animate-bounce" />
@@ -400,7 +509,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-bold text-white truncate">
+                    <span className="text-xs font-bold text-foreground truncate">
                       {t.settings.updateAvailableBadge}
                     </span>
                     <Badge variant="outline" className="font-mono text-[10px] border-primary/40 text-primary px-1.5 py-0">
@@ -414,19 +523,19 @@ export const AppShell: React.FC<AppShellProps> = ({
                   </div>
                   <button
                     onClick={dismissUpdate}
-                    className="text-zinc-500 hover:text-white transition-colors p-0.5 rounded cursor-pointer"
+                    className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded cursor-pointer"
                     title={t.settings.dismissUpdate}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <p className="text-[11px] text-zinc-400 font-mono">
+                <p className="text-[11px] text-muted-foreground font-mono">
                   v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
                 </p>
 
                 {updateInfo.body && (
-                  <p className="text-[11px] text-zinc-300 line-clamp-2 leading-relaxed pt-0.5">
+                  <p className="text-[11px] text-foreground/80 line-clamp-2 leading-relaxed pt-0.5">
                     {updateInfo.body.replace(/[#*`]/g, '').trim()}
                   </p>
                 )}

@@ -39,7 +39,7 @@
 
 @theme inline {
   --font-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -66,45 +66,196 @@
 }
 
 @layer base {
-  :root {
-    /* Pure #0A0A0A dark theme hierarchy matching design specs */
-    --background: #0a0a0a; /* #0A0A0A canvas */
-    --foreground: #fafafa; /* zinc-50 */
-    
-    --card: #0e0e0e; /* Surface 1 - elevated card background */
+  :root,
+  :root[data-style="obsidian"] {
+    --background: #0a0a0a;
+    --foreground: #fafafa;
+    --card: #0e0e0e;
     --card-foreground: #fafafa;
-    
-    --popover: #111111; /* Surface 2 - popovers and dialogs */
+    --popover: #111111;
     --popover-foreground: #fafafa;
-    
-    --primary: #ffffff; /* High-contrast white primary action */
+    --primary: #ffffff;
     --primary-foreground: #0a0a0a;
-    
-    --secondary: #171717; /* dark secondary surface */
+    --secondary: #171717;
     --secondary-foreground: #fafafa;
-    
     --muted: #171717;
-    --muted-foreground: #8e8e93; /* zinc-400 */
-    
+    --muted-foreground: #8e8e93;
     --accent: #1c1c1c;
     --accent-foreground: #fafafa;
-    
-    --destructive: #ef4444; /* red-500 */
+    --destructive: #ef4444;
     --destructive-foreground: #fafafa;
-    
-    --border: #1e1e1e; /* subtle dark precision border */
+    --border: #1e1e1e;
     --input: #1e1e1e;
-    --ring: #e4e4e7; /* focus ring */
-    
+    --ring: #e4e4e7;
     --radius: 0.5rem;
   }
 
-  [data-theme="default"], :root[data-theme="default"] {
-    --primary: #ffffff;
-    --primary-foreground: #0a0a0a;
-    --ring: #e4e4e7;
+  :root[data-style="swiss-light"] {
+    --background: #f5f5f2;
+    --foreground: #111113;
+    --card: #ffffff;
+    --card-foreground: #111113;
+    --popover: #ffffff;
+    --popover-foreground: #111113;
+    --primary: #111113;
+    --primary-foreground: #ffffff;
+    --secondary: #ebebea;
+    --secondary-foreground: #18181b;
+    --muted: #ecece8;
+    --muted-foreground: #62626a;
+    --accent: #e5e5e1;
+    --accent-foreground: #111113;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
+    --border: #deded9;
+    --input: #d6d6d0;
+    --ring: #18181b;
   }
 
+  :root[data-style="arctic-frost"] {
+    --background: #edf2f7;
+    --foreground: #0f172a;
+    --card: #f8fafc;
+    --card-foreground: #0f172a;
+    --popover: #ffffff;
+    --popover-foreground: #0f172a;
+    --primary: #0f172a;
+    --primary-foreground: #f8fafc;
+    --secondary: #e2e8f0;
+    --secondary-foreground: #1e293b;
+    --muted: #e2e8f0;
+    --muted-foreground: #475569;
+    --accent: #dbe4f0;
+    --accent-foreground: #0f172a;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
+    --border: #cbd5e1;
+    --input: #cbd5e1;
+    --ring: #334155;
+  }
+
+  :root[data-style="nordic-slate"] {
+    --background: #0d1117;
+    --foreground: #e6edf3;
+    --card: #131922;
+    --card-foreground: #e6edf3;
+    --popover: #161d27;
+    --popover-foreground: #e6edf3;
+    --primary: #58a6ff;
+    --primary-foreground: #081220;
+    --secondary: #1b232e;
+    --secondary-foreground: #e6edf3;
+    --muted: #1b232e;
+    --muted-foreground: #8b949e;
+    --accent: #212b38;
+    --accent-foreground: #f0f6fc;
+    --destructive: #f85149;
+    --destructive-foreground: #ffffff;
+    --border: #242f3d;
+    --input: #242f3d;
+    --ring: #58a6ff;
+  }
+
+  :root[data-style="tokyo-night"] {
+    --background: #0c0e16;
+    --foreground: #c0caf5;
+    --card: #121523;
+    --card-foreground: #c0caf5;
+    --popover: #161a2b;
+    --popover-foreground: #c0caf5;
+    --primary: #7aa2f7;
+    --primary-foreground: #0b0e18;
+    --secondary: #1b2033;
+    --secondary-foreground: #c0caf5;
+    --muted: #1b2033;
+    --muted-foreground: #7882a6;
+    --accent: #232942;
+    --accent-foreground: #d8e1ff;
+    --destructive: #f7768e;
+    --destructive-foreground: #14080d;
+    --border: #222840;
+    --input: #222840;
+    --ring: #7aa2f7;
+  }
+
+  :root[data-style="terminal-green"] {
+    --background: #050a06;
+    --foreground: #dcfce7;
+    --card: #08110a;
+    --card-foreground: #dcfce7;
+    --popover: #0b160e;
+    --popover-foreground: #dcfce7;
+    --primary: #22c55e;
+    --primary-foreground: #031509;
+    --secondary: #0f1d13;
+    --secondary-foreground: #dcfce7;
+    --muted: #0f1d13;
+    --muted-foreground: #6ea881;
+    --accent: #14281a;
+    --accent-foreground: #ecfdf5;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --border: #17301e;
+    --input: #17301e;
+    --ring: #22c55e;
+  }
+
+  :root[data-style="sandstone"] {
+    --background: #13110f;
+    --foreground: #f2ebe1;
+    --card: #1a1714;
+    --card-foreground: #f2ebe1;
+    --popover: #201c18;
+    --popover-foreground: #f2ebe1;
+    --primary: #e5a93c;
+    --primary-foreground: #1c1304;
+    --secondary: #25201b;
+    --secondary-foreground: #f2ebe1;
+    --muted: #25201b;
+    --muted-foreground: #9c9183;
+    --accent: #2e2821;
+    --accent-foreground: #f7f1e8;
+    --destructive: #e05d44;
+    --destructive-foreground: #ffffff;
+    --border: #2c2620;
+    --input: #2c2620;
+    --ring: #e5a93c;
+  }
+
+  :root[data-style="crimson-carbon"] {
+    --background: #090809;
+    --foreground: #f5f1f2;
+    --card: #100d0f;
+    --card-foreground: #f5f1f2;
+    --popover: #161114;
+    --popover-foreground: #f5f1f2;
+    --primary: #ef4444;
+    --primary-foreground: #ffffff;
+    --secondary: #1b1518;
+    --secondary-foreground: #f5f1f2;
+    --muted: #1b1518;
+    --muted-foreground: #9a888e;
+    --accent: #241b1f;
+    --accent-foreground: #ffffff;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
+    --border: #261b1f;
+    --input: #261b1f;
+    --ring: #ef4444;
+  }
+
+  /* Corner radius presets */
+  :root[data-radius="sharp"] {
+    --radius: 0.25rem;
+  }
+  :root[data-radius="balanced"] {
+    --radius: 0.5rem;
+  }
+  :root[data-radius="soft"] {
+    --radius: 0.875rem;
+  }
+
+  /* Optional accent overrides layered cleanly over any surface style */
   [data-theme="emerald"], :root[data-theme="emerald"] {
     --primary: #10b981;
     --primary-foreground: #022c22;
@@ -146,11 +297,77 @@
     margin: 0;
     padding: 0;
     border-color: var(--border);
-    font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   }
 
   html, body, #root, button, input, select, textarea, table, th, td {
-    font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  .font-mono, code, pre {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  }
+
+  /* Keep legacy hardcoded dark classes readable when using a Light Surface Style */
+  :root[data-style-mode="light"] .bg-\[\#0a0a0a\],
+  :root[data-style-mode="light"] .bg-\[\#080808\],
+  :root[data-style-mode="light"] .bg-\[\#0b0b0b\] {
+    background-color: var(--background) !important;
+  }
+  :root[data-style-mode="light"] .bg-\[\#0e0e0e\],
+  :root[data-style-mode="light"] .bg-\[\#0d0d0d\],
+  :root[data-style-mode="light"] .bg-\[\#101010\],
+  :root[data-style-mode="light"] .bg-\[\#111111\] {
+    background-color: var(--card) !important;
+  }
+  :root[data-style-mode="light"] .bg-\[\#121212\],
+  :root[data-style-mode="light"] .bg-\[\#141414\],
+  :root[data-style-mode="light"] .bg-\[\#161616\],
+  :root[data-style-mode="light"] .bg-\[\#181818\],
+  :root[data-style-mode="light"] .bg-\[\#1c1c1c\] {
+    background-color: var(--secondary) !important;
+  }
+  :root[data-style-mode="light"] .border-\[\#1a1a1a\],
+  :root[data-style-mode="light"] .border-\[\#1e1e1e\],
+  :root[data-style-mode="light"] .border-\[\#1f1f1f\],
+  :root[data-style-mode="light"] .border-\[\#222222\],
+  :root[data-style-mode="light"] .border-\[\#242424\],
+  :root[data-style-mode="light"] .border-\[\#262626\],
+  :root[data-style-mode="light"] .border-\[\#2a2a2a\] {
+    border-color: var(--border) !important;
+  }
+  :root[data-style-mode="light"] .text-zinc-100,
+  :root[data-style-mode="light"] .text-zinc-200,
+  :root[data-style-mode="light"] .text-zinc-300,
+  :root[data-style-mode="light"] .text-\[\#fafafa\],
+  :root[data-style-mode="light"] .text-\[\#f4f4f5\] {
+    color: var(--foreground) !important;
+  }
+  :root[data-style-mode="light"] .text-zinc-400,
+  :root[data-style-mode="light"] .text-zinc-500 {
+    color: var(--muted-foreground) !important;
+  }
+  :root[data-style-mode="light"] .text-white:not([class*="bg-destructive"]):not([class*="bg-rose-"]):not([class*="bg-emerald-"]):not([class*="bg-blue-"]):not([class*="bg-[#c53030]"]) {
+    color: var(--foreground);
+  }
+  :root[data-style-mode="light"] .hover\:bg-\[\#141414\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#181818\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#1a1a1a\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#1b1b1b\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#1c1c1c\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#1f1f1f\]:hover,
+  :root[data-style-mode="light"] .hover\:bg-\[\#242424\]:hover {
+    background-color: var(--accent) !important;
+  }
+  :root[data-style-mode="light"] .hover\:text-white:hover {
+    color: var(--foreground) !important;
+  }
+  :root[data-style-mode="light"] .bg-\[\#fafafa\],
+  :root[data-style-mode="light"] .bg-white {
+    background-color: var(--primary) !important;
+    color: var(--primary-foreground) !important;
+  }
+  :root[data-style-mode="light"] .border-\[\#fafafa\] {
+    border-color: var(--primary) !important;
   }
 
   html, body, #root {

@@ -219,41 +219,41 @@ export const ProxyView: React.FC = () => {
 
   return (
     <div ref={proxyViewRef} className="flex flex-col h-full overflow-hidden bg-background">
-      {/* 4 Metric Cards in dark theme with Satoshi typography and functional filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 px-5 sm:px-6 py-4 border-b border-[#1a1a1a] bg-[#0a0a0a] shrink-0">
+      {/* 4 Metric Cards with theme tokens and functional filters */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 px-5 sm:px-6 py-4 border-b border-border bg-background shrink-0">
         {/* Card 1: Configured Proxies */}
-        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-[#1e1e1e] bg-[#0e0e0e] hover:border-[#2a2a2a] hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
+        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-border bg-card hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
           <div className="p-4 sm:p-5 pb-3">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs sm:text-[13px] font-medium text-zinc-300">{t.cards.configuredProxies}</span>
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="text-xs sm:text-[13px] font-medium text-foreground/80">{t.cards.configuredProxies}</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-2.5 font-sans">
+            <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight mt-2.5 font-sans">
               {proxies.length}
             </div>
           </div>
-          <div className="px-4 sm:px-5 py-2.5 border-t border-[#1a1a1a] flex items-center justify-end">
+          <div className="px-4 sm:px-5 py-2.5 border-t border-border flex items-center justify-end">
             <button
               onClick={() => setStatusFilter(null)}
               className={cn(
                 "group h-7 px-3 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 active:scale-[0.95] cursor-pointer",
                 statusFilter === null
-                  ? "border-white/20 bg-white/10 text-white font-semibold"
-                  : "border-[#2a2a2a] bg-[#141414] hover:bg-[#1c1c1c] text-zinc-300"
+                  ? "border-primary/40 bg-accent text-foreground font-semibold"
+                  : "border-border bg-secondary hover:bg-accent text-muted-foreground hover:text-foreground"
               )}
             >
               <span>{statusFilter === null ? t.cards.filterApplied : t.cards.applyFilter}</span>
-              <span className="text-zinc-400 transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+              <span className="text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5">→</span>
             </button>
           </div>
         </div>
 
         {/* Card 2: Online Proxies */}
-        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-[#1e1e1e] bg-[#0e0e0e] hover:border-[#2a2a2a] hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
+        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-border bg-card hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
           <div className="p-4 sm:p-5 pb-3">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs sm:text-[13px] font-medium text-zinc-300">{t.cards.onlineProxies}</span>
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="text-xs sm:text-[13px] font-medium text-foreground/80">{t.cards.onlineProxies}</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-2.5 font-sans flex items-center gap-2.5">
+            <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight mt-2.5 font-sans flex items-center gap-2.5">
               <span>{activeCount}</span>
               {activeCount > 0 && (
                 <span className="text-[11px] font-semibold text-emerald-400 px-2 py-0.5 rounded-full bg-emerald-500/10 flex items-center gap-1">
@@ -263,65 +263,65 @@ export const ProxyView: React.FC = () => {
               )}
             </div>
           </div>
-          <div className="px-4 sm:px-5 py-2.5 border-t border-[#1a1a1a] flex items-center justify-end">
+          <div className="px-4 sm:px-5 py-2.5 border-t border-border flex items-center justify-end">
             <button
               onClick={() => setStatusFilter(statusFilter === 'active' ? null : 'active')}
               className={cn(
                 "group h-7 px-3 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 active:scale-[0.95] cursor-pointer",
                 statusFilter === 'active'
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 font-semibold"
-                  : "border-[#2a2a2a] bg-[#141414] hover:bg-[#1c1c1c] text-zinc-300"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400 font-semibold"
+                  : "border-border bg-secondary hover:bg-accent text-muted-foreground hover:text-foreground"
               )}
             >
               <span>{statusFilter === 'active' ? t.cards.filterApplied : t.cards.applyFilter}</span>
-              <span className="text-zinc-400 transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+              <span className="text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5">→</span>
             </button>
           </div>
         </div>
 
         {/* Card 3: Offline / Failed */}
-        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-[#1e1e1e] bg-[#0e0e0e] hover:border-[#2a2a2a] hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
+        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-border bg-card hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
           <div className="p-4 sm:p-5 pb-3">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs sm:text-[13px] font-medium text-zinc-300">{t.cards.offlineProxies}</span>
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="text-xs sm:text-[13px] font-medium text-foreground/80">{t.cards.offlineProxies}</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-2.5 font-sans">
+            <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight mt-2.5 font-sans">
               {failedCount}
             </div>
           </div>
-          <div className="px-4 sm:px-5 py-2.5 border-t border-[#1a1a1a] flex items-center justify-end">
+          <div className="px-4 sm:px-5 py-2.5 border-t border-border flex items-center justify-end">
             <button
               onClick={() => setStatusFilter(statusFilter === 'failed' ? null : 'failed')}
               className={cn(
                 "group h-7 px-3 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 active:scale-[0.95] cursor-pointer",
                 statusFilter === 'failed'
-                  ? "border-rose-500/30 bg-rose-500/10 text-rose-300 font-semibold"
-                  : "border-[#2a2a2a] bg-[#141414] hover:bg-[#1c1c1c] text-zinc-300"
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-400 font-semibold"
+                  : "border-border bg-secondary hover:bg-accent text-muted-foreground hover:text-foreground"
               )}
             >
               <span>{statusFilter === 'failed' ? t.cards.filterApplied : t.cards.applyFilter}</span>
-              <span className="text-zinc-400 transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+              <span className="text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5">→</span>
             </button>
           </div>
         </div>
 
         {/* Card 4: Average Latency */}
-        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-[#1e1e1e] bg-[#0e0e0e] hover:border-[#2a2a2a] hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
+        <div className="aether-kpi-card flex flex-col justify-between rounded-2xl border border-border bg-card hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 shadow-xs overflow-hidden">
           <div className="p-4 sm:p-5 pb-3">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs sm:text-[13px] font-medium text-zinc-300">{t.cards.averageLatency}</span>
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="text-xs sm:text-[13px] font-medium text-foreground/80">{t.cards.averageLatency}</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-2.5 font-sans">
+            <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight mt-2.5 font-sans">
               {avgLatency}
             </div>
           </div>
-          <div className="px-4 sm:px-5 py-2.5 border-t border-[#1a1a1a] flex items-center justify-end">
+          <div className="px-4 sm:px-5 py-2.5 border-t border-border flex items-center justify-end">
             <button
               onClick={checkAllProxies}
-              className="group h-7 px-3 rounded-md border border-[#2a2a2a] bg-[#141414] hover:bg-[#1c1c1c] text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-all duration-150 active:scale-[0.95] cursor-pointer"
+              className="group h-7 px-3 rounded-md border border-border bg-secondary hover:bg-accent text-muted-foreground hover:text-foreground text-xs font-medium flex items-center gap-1.5 transition-all duration-150 active:scale-[0.95] cursor-pointer"
             >
               <span>{t.cards.testAll}</span>
-              <span className="text-zinc-400 transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+              <span className="text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5">→</span>
             </button>
           </div>
         </div>
