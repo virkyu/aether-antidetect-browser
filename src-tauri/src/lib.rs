@@ -71,6 +71,8 @@ pub fn run() {
             commands::open_external_url,
             commands::get_guardian_settings,
             commands::update_guardian_settings,
+            commands::get_activity_logs,
+            commands::clear_activity_logs,
         ])
         .setup(|_app| {
             tracing::info!("Aether Browser desktop workspace initialized.");

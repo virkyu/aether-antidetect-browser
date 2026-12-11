@@ -1,6 +1,22 @@
 use std::path::PathBuf;
-use sqlx::{sqlite::SqliteConnectOptions, SqlitePool};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use sqlx::{sqlite::SqliteConnectOptions, Row, SqlitePool};
 use std::str::FromStr;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityLogEntry {
+    pub id: String,
+    pub timestamp: String,
+    pub action: String,
+    pub entity_type: String,
+    pub entity_id: Option<String>,
+    pub entity_name: Option<String>,
+    pub details: Option<String>,
+    pub status: String,
+}
 
 pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
     let mut data_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -114,4 +130,110 @@ pub async fn init_db() -> Result<SqlitePool, Box<dyn std::error::Error>> {
 
     tracing::info!("SQLite database initialized successfully at {:?}", db_path);
     Ok(pool)
+}
+
+pub async fn ensure_activity_logs_table(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS activity_logs (
+            id TEXT PRIMARY KEY,
+            timestamp TEXT NOT NULL,
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT,
+            entity_name TEXT,
+            details TEXT,
+            status TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_activity_logs_ts
+            ON activity_logs (timestamp DESC);
+        "#,
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn record_activity_log(
+    pool: &SqlitePool,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<&str>,
+    entity_name: Option<&str>,
+    details: Option<&str>,
+    status: &str,
+) -> Result<(), String> {
+    ensure_activity_logs_table(pool).await?;
+    let id = Uuid::new_v4().to_string();
+    let ts = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        r#"
+        INSERT INTO activity_logs (id, timestamp, action, entity_type, entity_id, entity_name, details, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(id)
+    .bind(ts)
+    .bind(action)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(entity_name)
+    .bind(details)
+    .bind(status)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let _ = sqlx::query(
+        "DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY timestamp DESC, rowid DESC LIMIT 500)",
+    )
+    .execute(pool)
+    .await;
+
+    Ok(())
+}
+
+pub async fn load_activity_logs(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ActivityLogEntry>, String> {
+    ensure_activity_logs_table(pool).await?;
+    let capped = limit.clamp(1, 500);
+    let rows = sqlx::query(
+        r#"
+        SELECT id, timestamp, action, entity_type, entity_id, entity_name, details, status
+        FROM activity_logs
+        ORDER BY timestamp DESC, rowid DESC
+        LIMIT ?
+        "#,
+    )
+    .bind(capped)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| ActivityLogEntry {
+            id: row.get("id"),
+            timestamp: row.get("timestamp"),
+            action: row.get("action"),
+            entity_type: row.get("entity_type"),
+            entity_id: row.get("entity_id"),
+            entity_name: row.get("entity_name"),
+            details: row.get("details"),
+            status: row.get("status"),
+        })
+        .collect())
+}
+
+pub async fn clear_activity_logs_db(pool: &SqlitePool) -> Result<(), String> {
+    ensure_activity_logs_table(pool).await?;
+    sqlx::query("DELETE FROM activity_logs")
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }

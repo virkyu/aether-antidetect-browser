@@ -4,6 +4,8 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::browser::guardian::{GuardianService, GuardianSettings};
+use crate::database::ActivityLogEntry;
+use crate::services::ProfileService;
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/virkyu/aether-antidetect-browser/releases/latest";
@@ -152,6 +154,21 @@ pub async fn update_guardian_settings(
     guardian: State<'_, Arc<GuardianService>>,
 ) -> Result<GuardianSettings, String> {
     guardian.update_settings(settings).await
+}
+
+#[tauri::command]
+pub async fn get_activity_logs(
+    limit: Option<i64>,
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<Vec<ActivityLogEntry>, String> {
+    service.get_activity_logs(limit.unwrap_or(200)).await
+}
+
+#[tauri::command]
+pub async fn clear_activity_logs(
+    service: State<'_, Arc<ProfileService>>,
+) -> Result<(), String> {
+    service.clear_activity_logs().await
 }
 
 #[cfg(test)]

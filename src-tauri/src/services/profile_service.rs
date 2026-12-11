@@ -12,6 +12,7 @@ use crate::browser::{
     proxy_bridge::{UpstreamProxyConfig, UpstreamProxyType},
     LaunchProxyMode, ProcessManager,
 };
+use crate::database::{clear_activity_logs_db, load_activity_logs, record_activity_log, ActivityLogEntry};
 use crate::models::{
     BrowserType, BulkCreateProfilesInput, CreateProfileInput, CreateProxyInput, FingerprintConfig,
     OsType, Profile, ProfileStatus, Proxy, ProxyCheckResult, ProxyProtocol, ProxyStatus,
@@ -144,6 +145,22 @@ impl ProfileService {
         .execute(&self.pool)
         .await
         .map_err(|e| e.to_string())?;
+
+        self.log_event(
+            "Profile Created",
+            "profile",
+            Some(&id),
+            Some(&input.name),
+            Some(format!(
+                "{:?} / {:?} · {} · {}",
+                fp.browser_type,
+                fp.os_type,
+                fp.timezone,
+                if input.proxy_id.is_some() { "Proxied" } else { "Direct" }
+            )),
+            "success",
+        )
+        .await;
 
         Ok(Profile {
             id,
@@ -342,6 +359,16 @@ impl ProfileService {
             .await
             .map_err(|e| e.to_string())?;
 
+        self.log_event(
+            "Profile Deleted",
+            "profile",
+            Some(id),
+            Some(id),
+            Some("Removed profile and detached runtime session".to_string()),
+            "warn",
+        )
+        .await;
+
         Ok(())
     }
 
@@ -436,6 +463,20 @@ impl ProfileService {
         profile.debugging_port = Some(port);
         profile.last_launched_at = Some(now);
 
+        let proxy_label = selected_proxy
+            .as_ref()
+            .map(|p| format!("{} ({}:{})", p.title, p.host, p.port))
+            .unwrap_or_else(|| "Direct Network".to_string());
+        self.log_event(
+            "Profile Started",
+            "profile",
+            Some(id),
+            Some(&profile.name),
+            Some(format!("PID {} · CDP :{} · {}", pid, port, proxy_label)),
+            "success",
+        )
+        .await;
+
         Ok(profile)
     }
 
@@ -454,10 +495,22 @@ impl ProfileService {
         .map_err(|e| e.to_string())?;
 
         let profiles = self.get_profiles().await?;
-        profiles
+        let prof = profiles
             .into_iter()
             .find(|p| p.id == id)
-            .ok_or_else(|| "Profile not found after stop".to_string())
+            .ok_or_else(|| "Profile not found after stop".to_string())?;
+
+        self.log_event(
+            "Profile Stopped",
+            "profile",
+            Some(id),
+            Some(&prof.name),
+            Some(format!("Session duration: {}s", runtime_sec)),
+            "success",
+        )
+        .await;
+
+        Ok(prof)
     }
 
     pub async fn toggle_favorite(&self, id: &str) -> Result<Profile, String> {
@@ -601,6 +654,16 @@ impl ProfileService {
         .await
         .map_err(|e| e.to_string())?;
 
+        self.log_event(
+            "Proxy Added",
+            "proxy",
+            Some(&id),
+            Some(&title),
+            Some(format!("{}:{} ({})", input.host, input.port, proto_str.to_uppercase())),
+            "success",
+        )
+        .await;
+
         Ok(Proxy {
             id,
             title,
@@ -711,6 +774,16 @@ impl ProfileService {
             .execute(&self.pool)
             .await;
 
+        self.log_event(
+            "Proxy Deleted",
+            "proxy",
+            Some(id),
+            Some(id),
+            Some("Proxy removed from pool".to_string()),
+            "warn",
+        )
+        .await;
+
         Ok(())
     }
 
@@ -744,6 +817,34 @@ impl ProfileService {
         .execute(&self.pool)
         .await
         .map_err(|e| e.to_string())?;
+
+        let (log_status, log_details) = match result.status {
+            ProxyStatus::Active => (
+                "success",
+                format!(
+                    "Exit IP: {} ({}) · {}ms",
+                    result.exit_ip.as_deref().unwrap_or("?"),
+                    result.country_code.as_deref().unwrap_or("--"),
+                    result.latency_ms.unwrap_or(0)
+                ),
+            ),
+            _ => (
+                "error",
+                result
+                    .error_message
+                    .clone()
+                    .unwrap_or_else(|| "Connection failed".to_string()),
+            ),
+        };
+        self.log_event(
+            "Proxy Checked",
+            "proxy",
+            Some(id),
+            Some(&proxy.title),
+            Some(log_details),
+            log_status,
+        )
+        .await;
 
         Ok(result)
     }
@@ -790,6 +891,15 @@ impl ProfileService {
             skipped += cdp_skipped;
             let live = cdp.get_cookies().await.unwrap_or(parsed);
             let _ = save_cookie_snapshot(&profile_dir, &live).await;
+            self.log_event(
+                "Cookies Imported",
+                "cookies",
+                Some(id),
+                Some(id),
+                Some(format!("Injected {} live cookies ({})", imported, detected_format.to_uppercase())),
+                "success",
+            )
+            .await;
             return Ok(CookieImportResult {
                 imported,
                 skipped,
@@ -806,6 +916,16 @@ impl ProfileService {
         let snapshot = read_cookie_snapshot(&profile_dir).await.unwrap_or_default();
         let combined = merge_cookie_lists(snapshot, merged_pending);
 
+        self.log_event(
+            "Cookies Queued",
+            "cookies",
+            Some(id),
+            Some(id),
+            Some(format!("Queued {} cookies ({}) for next launch", parsed.len(), detected_format.to_uppercase())),
+            "success",
+        )
+        .await;
+
         Ok(CookieImportResult {
             imported: parsed.len(),
             skipped,
@@ -821,6 +941,15 @@ impl ProfileService {
         if let Some(cdp) = self.process_mgr.get_active_cdp_sender(id).await {
             cdp.clear_cookies().await?;
         }
+        self.log_event(
+            "Cookies Cleared",
+            "cookies",
+            Some(id),
+            Some(id),
+            Some("Cleared browser cookies and session queue".to_string()),
+            "warn",
+        )
+        .await;
         Ok(())
     }
 
@@ -834,6 +963,35 @@ impl ProfileService {
             count: snap.cookies.len(),
             from_cache: snap.from_cache,
         })
+    }
+
+    pub async fn get_activity_logs(&self, limit: i64) -> Result<Vec<ActivityLogEntry>, String> {
+        load_activity_logs(&self.pool, limit).await
+    }
+
+    pub async fn clear_activity_logs(&self) -> Result<(), String> {
+        clear_activity_logs_db(&self.pool).await
+    }
+
+    async fn log_event(
+        &self,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<&str>,
+        entity_name: Option<&str>,
+        details: Option<String>,
+        status: &str,
+    ) {
+        let _ = record_activity_log(
+            &self.pool,
+            action,
+            entity_type,
+            entity_id,
+            entity_name,
+            details.as_deref(),
+            status,
+        )
+        .await;
     }
 }
 

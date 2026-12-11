@@ -207,4 +207,48 @@ mod tests {
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().all(|e| e.profile_id == "prof-1"));
     }
+
+    #[tokio::test]
+    async fn test_activity_logs_persistence_and_clear() {
+        use crate::database::{clear_activity_logs_db, load_activity_logs, record_activity_log};
+        use sqlx::SqlitePool;
+
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("Failed to open in-memory SQLite");
+
+        record_activity_log(
+            &pool,
+            "Profile Created",
+            "profile",
+            Some("p1"),
+            Some("Konto Alpha"),
+            Some("Chrome / Windows"),
+            "success",
+        )
+        .await
+        .unwrap();
+
+        record_activity_log(
+            &pool,
+            "Proxy Checked",
+            "proxy",
+            Some("px1"),
+            Some("PL Mobile"),
+            Some("Timeout"),
+            "error",
+        )
+        .await
+        .unwrap();
+
+        let logs = load_activity_logs(&pool, 50).await.unwrap();
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].action, "Proxy Checked");
+        assert_eq!(logs[0].status, "error");
+        assert_eq!(logs[1].action, "Profile Created");
+
+        clear_activity_logs_db(&pool).await.unwrap();
+        let after = load_activity_logs(&pool, 50).await.unwrap();
+        assert!(after.is_empty());
+    }
 }
