@@ -10,6 +10,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useTranslation } from '../../lib/i18n';
 import type { Profile } from '../../types/profile';
 
 interface BrowserTabInfo {
@@ -35,6 +36,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
   profile,
   onStartProfile,
 }) => {
+  const { t } = useTranslation();
   const [tabs, setTabs] = useState<BrowserTabInfo[]>([]);
   const [urlInput, setUrlInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -116,14 +118,14 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-foreground tracking-tight">
-                Browser Tabs &amp; Quick URLs
+                {t.tabs.title}
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-secondary border border-border text-muted-foreground">
-                {isRunning ? `${tabs.length} OPEN` : 'OFFLINE'}
+                {isRunning ? `${tabs.length} ${t.tabs.openSuffix}` : 'OFFLINE'}
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Open URLs directly inside this profile window and control active tabs over CDP
+              {t.tabs.subtitle}
             </p>
           </div>
         </div>
@@ -135,7 +137,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
           className="h-7 px-2.5 rounded-md border border-border bg-secondary hover:bg-accent text-foreground text-[11px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
         >
           <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
-          <span>Refresh Tabs</span>
+          <span>{t.tabs.refreshTabs}</span>
         </button>
       </div>
 
@@ -150,7 +152,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
             onClick={() => setErrorMsg(null)}
             className="text-[11px] underline cursor-pointer"
           >
-            Dismiss
+            {t.tabs.dismiss}
           </button>
         </div>
       )}
@@ -159,7 +161,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
         {!isRunning ? (
           <div className="border border-border rounded-lg bg-background/50 p-5 flex items-center justify-between gap-3 flex-wrap">
             <span className="text-xs font-mono text-muted-foreground">
-              Launch this profile to open URLs and manage live browser tabs.
+              {t.tabs.offlineNotice}
             </span>
             <button
               type="button"
@@ -167,7 +169,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
               className="h-8 px-3.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Launch Profile</span>
+              <span>{t.tabs.launchProfile}</span>
             </button>
           </div>
         ) : (
@@ -183,7 +185,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
                 type="text"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="Enter URL (e.g. whoer.net or https://example.com)..."
+                placeholder={t.tabs.urlPlaceholder}
                 className="flex-1 min-w-[220px] h-8 px-3 rounded-md bg-background border border-border text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
               />
               <button
@@ -192,7 +194,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
                 className="h-8 px-3.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Open Tab</span>
+                <span>{t.tabs.openTab}</span>
               </button>
             </form>
 
@@ -219,7 +221,7 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-foreground truncate">
-                        {tab.title || 'Untitled Tab'}
+                        {tab.title || t.tabs.untitledTab}
                       </div>
                       <div className="text-[11px] font-mono text-muted-foreground truncate mt-0.5">
                         {tab.url}
@@ -231,15 +233,15 @@ export const ProfileTabsPanel: React.FC<ProfileTabsPanelProps> = ({
                         type="button"
                         onClick={() => void handleActivate(tab.targetId)}
                         className="h-6 px-2 rounded border border-border bg-secondary hover:bg-accent text-[10.5px] font-mono text-foreground cursor-pointer"
-                        title="Focus this tab in browser window"
+                        title={t.tabs.focusTitle}
                       >
-                        Focus
+                        {t.tabs.focusTab}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleClose(tab.targetId)}
                         className="h-6 w-6 rounded border border-border bg-secondary hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center cursor-pointer"
-                        title="Close tab"
+                        title={t.tabs.closeTitle}
                       >
                         <X className="w-3 h-3" />
                       </button>

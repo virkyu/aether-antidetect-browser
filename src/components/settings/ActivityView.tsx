@@ -14,6 +14,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
 import { useStaggerEntrance } from '../../lib/animations';
+import { useTranslation } from '../../lib/i18n';
 import { cn } from '../../lib/utils';
 
 interface ActivityLogEntry {
@@ -29,10 +30,10 @@ interface ActivityLogEntry {
 
 type CategoryFilter = 'all' | 'profile' | 'proxy' | 'cookies' | 'error';
 
-function formatLogTime(iso: string): string {
+function formatLogTime(iso: string, locale: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('pl-PL', {
+  return d.toLocaleString(locale, {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -42,6 +43,7 @@ function formatLogTime(iso: string): string {
 }
 
 export const ActivityView: React.FC = () => {
+  const { t, language } = useTranslation();
   const [logs, setLogs] = useState<ActivityLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [category, setCategory] = useState<CategoryFilter>('all');
@@ -119,13 +121,13 @@ export const ActivityView: React.FC = () => {
         <div>
           <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
             <History className="w-4 h-4 text-foreground" />
-            <span>Local Activity & Audit Trail</span>
+            <span>{t.activity.title}</span>
             <Badge variant="secondary" className="font-mono text-[10px]">
               {logs.length}
             </Badge>
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Local SQLite event log (profiles, proxies, sessions, and cookies) stored exclusively on device.
+            {t.activity.subtitle}
           </p>
         </div>
 
@@ -138,7 +140,7 @@ export const ActivityView: React.FC = () => {
             className="gap-1.5 h-8 text-xs"
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
-            Refresh
+            {t.activity.refresh}
           </Button>
           <Button
             variant="outline"
@@ -158,16 +160,16 @@ export const ActivityView: React.FC = () => {
               className="gap-1.5 h-8 text-xs"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              Clear
+              {t.activity.clear}
             </Button>
           )}
           {confirmClear && (
             <div className="flex items-center gap-1.5">
               <Button variant="destructive" size="sm" onClick={handleClear} className="h-8 text-xs">
-                Confirm
+                {t.activity.confirm}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)} className="h-8 text-xs">
-                Cancel
+                {t.activity.cancel}
               </Button>
             </div>
           )}
@@ -178,11 +180,11 @@ export const ActivityView: React.FC = () => {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="inline-flex rounded-md border border-border bg-card overflow-hidden">
           {([
-            { id: 'all', label: 'All' },
-            { id: 'profile', label: 'Profiles' },
-            { id: 'proxy', label: 'Proxy' },
-            { id: 'cookies', label: 'Cookies' },
-            { id: 'error', label: 'Warnings / Errors' },
+            { id: 'all', label: t.activity.filterAll },
+            { id: 'profile', label: t.activity.filterProfiles },
+            { id: 'proxy', label: t.activity.filterProxy },
+            { id: 'cookies', label: t.activity.filterCookies },
+            { id: 'error', label: t.activity.filterErrors },
           ] as Array<{ id: CategoryFilter; label: string }>).map((tab, idx) => (
             <button
               key={tab.id}
@@ -207,7 +209,7 @@ export const ActivityView: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search action or target..."
+            placeholder={t.activity.searchPlaceholder}
             className="w-full h-8 pl-8 pr-3 rounded-md border border-border bg-card text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
           />
         </div>
@@ -217,8 +219,8 @@ export const ActivityView: React.FC = () => {
         {filteredLogs.length === 0 ? (
           <div className="py-16 text-center text-muted-foreground text-xs font-mono border border-border rounded-xl bg-card">
             {logs.length === 0
-              ? 'No events recorded yet — launch a profile, check a proxy, or import cookies.'
-              : 'No events match the active filter.'}
+              ? t.activity.emptyNoLogs
+              : t.activity.emptyNoMatch}
           </div>
         ) : (
           filteredLogs.map((item) => (
@@ -257,7 +259,7 @@ export const ActivityView: React.FC = () => {
               </div>
 
               <span className="text-[10.5px] font-mono text-muted-foreground shrink-0 tabular-nums">
-                {formatLogTime(item.timestamp)}
+                {formatLogTime(item.timestamp, language === 'pl' ? 'pl-PL' : 'en-US')}
               </span>
             </Card>
           ))

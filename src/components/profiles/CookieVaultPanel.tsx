@@ -15,6 +15,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useTranslation } from '../../lib/i18n';
 import type { Profile } from '../../types/profile';
 
 export interface BrowserCookie {
@@ -92,14 +93,14 @@ function detectImportPreview(raw: string): { label: string; valid: boolean } {
   return { label: 'UNRECOGNIZED FORMAT (USE JSON OR TAB-SEPARATED NETSCAPE)', valid: false };
 }
 
-function formatExpiry(cookie: BrowserCookie): string {
+function formatExpiry(cookie: BrowserCookie, sessionLabel: string, locale: string): string {
   if (cookie.session || !cookie.expires || cookie.expires <= 0) {
-    return 'Session';
+    return sessionLabel;
   }
   const ms = cookie.expires > 1e12 ? cookie.expires : cookie.expires * 1000;
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-US', {
+  return d.toLocaleDateString(locale, {
     day: '2-digit',
     month: '2-digit',
     year: '2-digit',
@@ -110,6 +111,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
   profile,
   onStartProfile,
 }) => {
+  const { t, language } = useTranslation();
   const [activeTab, setActiveTab] = useState<VaultTab>('overview');
   const [cookies, setCookies] = useState<BrowserCookie[]>([]);
   const [isLive, setIsLive] = useState(profile.status === 'running');
@@ -235,12 +237,14 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
       setCookies(res.cookies);
       setImportText('');
       setActiveTab('overview');
-      const skipNote = res.skipped > 0 ? ` (skipped: ${res.skipped})` : '';
+      const skipNote = res.skipped > 0 ? ` (${language === 'pl' ? 'pominięto' : 'skipped'}: ${res.skipped})` : '';
+      const tpl = res.queued ? t.cookies.queuedToast : t.cookies.injectedToast;
       setStatusNotice({
         type: 'ok',
-        text: res.queued
-          ? `Saved ${res.imported} cookies (${res.detectedFormat.toUpperCase()}) to startup queue${skipNote}.`
-          : `Injected ${res.imported} cookies live into Chromium (${res.detectedFormat.toUpperCase()})${skipNote}.`,
+        text: tpl
+          .replace('{count}', String(res.imported))
+          .replace('{fmt}', res.detectedFormat.toUpperCase())
+          .replace('{skip}', skipNote),
       });
       await loadCookies();
     } catch (err) {
@@ -261,9 +265,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
       setExportData(null);
       setStatusNotice({
         type: 'ok',
-        text: isLive
-          ? 'Cleared all cookies inside the running Chromium session.'
-          : 'Cleared saved startup cookie queue and cache.',
+        text: isLive ? t.cookies.clearedLiveToast : t.cookies.clearedCacheToast,
       });
     } catch (err) {
       setStatusNotice({ type: 'err', text: String(err) });
@@ -312,7 +314,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-semibold text-[#fafafa] tracking-tight">
-                Session &amp; Cookies
+                {t.cookies.title}
               </span>
               <span
                 className={cn(
@@ -322,18 +324,16 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                     : 'bg-[#141414] text-zinc-400 border-[#262626]'
                 )}
               >
-                {isLive ? 'LIVE CDP' : 'OFFLINE CACHE'}
+                {isLive ? t.cookies.liveBadge : t.cookies.offlineBadge}
               </span>
               {hasPending && pendingCount > 0 && (
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium uppercase tracking-wider bg-[#141414] text-zinc-200 border border-[#2e2e2e]">
-                  STARTUP QUEUE: {pendingCount}
+                  {t.cookies.startupQueue}: {pendingCount}
                 </span>
               )}
             </div>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              {isLive
-                ? 'Direct cookie inspection and injection via Chrome DevTools Protocol'
-                : 'Imported cookies will be automatically injected on next browser launch'}
+              {isLive ? t.cookies.subtitleLive : t.cookies.subtitleOffline}
             </p>
           </div>
         </div>
@@ -341,9 +341,9 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <div className="inline-flex rounded-md border border-[#242424] bg-[#080808] overflow-hidden">
             {([
-              { id: 'overview', label: `Overview (${cookies.length})` },
-              { id: 'import', label: 'Import' },
-              { id: 'export', label: 'Export' },
+              { id: 'overview', label: `${t.cookies.tabOverview} (${cookies.length})` },
+              { id: 'import', label: t.cookies.tabImport },
+              { id: 'export', label: t.cookies.tabExport },
             ] as const).map((tab, idx) => (
               <button
                 key={tab.id}
@@ -372,7 +372,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
             onClick={loadCookies}
             disabled={isLoading}
             className="h-7 w-7 rounded-md border border-[#242424] bg-[#111111] hover:bg-[#1a1a1a] text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
-            title="Refresh cookies"
+            title={t.cookies.refreshTitle}
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
           </button>
@@ -383,7 +383,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#1f1f1f] border-b border-[#1f1f1f]">
         <div className="bg-[#0d0d0d] px-4 py-3">
           <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            COOKIES
+            {t.cookies.statCookies}
           </div>
           <div className="text-base font-mono font-bold text-[#fafafa] tabular-nums mt-0.5">
             {cookies.length}
@@ -391,7 +391,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
         </div>
         <div className="bg-[#0d0d0d] px-4 py-3">
           <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            DOMAINS
+            {t.cookies.statDomains}
           </div>
           <div className="text-base font-mono font-bold text-[#fafafa] tabular-nums mt-0.5">
             {domainCounts.length}
@@ -399,7 +399,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
         </div>
         <div className="bg-[#0d0d0d] px-4 py-3">
           <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            HTTPONLY
+            {t.cookies.statHttpOnly}
           </div>
           <div className="text-base font-mono font-bold text-[#fafafa] tabular-nums mt-0.5">
             {httpOnlyCount}
@@ -407,7 +407,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
         </div>
         <div className="bg-[#0d0d0d] px-4 py-3">
           <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            SECURE
+            {t.cookies.statSecure}
           </div>
           <div className="text-base font-mono font-bold text-[#fafafa] tabular-nums mt-0.5">
             {secureCount}
@@ -438,7 +438,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
             onClick={() => setStatusNotice(null)}
             className="text-[11px] text-zinc-500 hover:text-white cursor-pointer"
           >
-            Dismiss
+            {t.tabs.dismiss}
           </button>
         </div>
       )}
@@ -453,7 +453,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter by domain or cookie name..."
+                placeholder={t.cookies.filterPlaceholder}
                 className="w-full h-8 pl-8 pr-3 rounded-md bg-[#080808] border border-[#242424] text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[#444]"
               />
             </div>
@@ -466,7 +466,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                   className="h-8 px-3 rounded-md bg-[#fafafa] hover:bg-zinc-200 text-[#080808] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Launch Profile</span>
+                  <span>{t.tabs.launchProfile}</span>
                 </button>
               )}
 
@@ -477,7 +477,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                   className="h-8 px-3 rounded-md border border-[#242424] bg-[#121212] hover:bg-[#1a1a1a] text-zinc-300 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear Cookies</span>
+                  <span>{t.cookies.clearCookies}</span>
                 </button>
               )}
 
@@ -488,14 +488,14 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                     onClick={handleClearAll}
                     className="h-8 px-3 rounded-md bg-[#fafafa] text-[#080808] text-xs font-semibold cursor-pointer"
                   >
-                    Confirm Clear
+                    {t.cookies.confirmClear}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
                     className="h-8 px-2.5 rounded-md border border-[#242424] bg-[#121212] text-zinc-400 hover:text-white text-xs cursor-pointer"
                   >
-                    Cancel
+                    {t.activity.cancel}
                   </button>
                 </div>
               )}
@@ -515,7 +515,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                     : 'bg-[#121212] text-zinc-400 border-[#222222] hover:text-white'
                 )}
               >
-                All ({cookies.length})
+                {t.cookies.allChip} ({cookies.length})
               </button>
               {domainCounts.slice(0, 12).map(([dom, cnt]) => (
                 <button
@@ -539,12 +539,10 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
           {filteredCookies.length === 0 ? (
             <div className="border border-[#1f1f1f] rounded-lg bg-[#080808] px-4 py-8 text-center space-y-2">
               <p className="text-xs font-mono text-zinc-400">
-                {cookies.length === 0
-                  ? 'No cookies found in this profile yet.'
-                  : 'No cookies match the current filter.'}
+                {cookies.length === 0 ? t.cookies.emptyNone : t.cookies.emptyFilter}
               </p>
               <p className="text-[11px] text-zinc-600">
-                You can import cookies in JSON or Netscape format from the Import tab.
+                {t.cookies.emptyHint}
               </p>
             </div>
           ) : (
@@ -590,13 +588,13 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
 
                     <div className="flex items-center gap-2.5 shrink-0">
                       <span className="font-mono text-[11px] text-zinc-500 tabular-nums hidden md:inline">
-                        {formatExpiry(c)}
+                        {formatExpiry(c, t.cookies.sessionLabel, language === 'pl' ? 'pl-PL' : 'en-US')}
                       </span>
                       <button
                         type="button"
                         onClick={() => copyValue(c.value, rowKey)}
                         className="h-6 w-6 rounded border border-[#222222] bg-[#121212] hover:bg-[#1b1b1b] text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                        title="Copy cookie value"
+                        title={t.cookies.copyValueTitle}
                       >
                         {copiedKey === rowKey ? (
                           <Check className="w-3 h-3 text-white" />
@@ -635,7 +633,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                 className="h-7 px-2.5 rounded-md border border-[#242424] bg-[#121212] hover:bg-[#1b1b1b] text-zinc-300 hover:text-white text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
               >
                 <ClipboardPaste className="w-3.5 h-3.5" />
-                <span>Paste</span>
+                <span>{t.cookies.pasteBtn}</span>
               </button>
               <button
                 type="button"
@@ -643,7 +641,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                 className="h-7 px-2.5 rounded-md border border-[#242424] bg-[#121212] hover:bg-[#1b1b1b] text-zinc-300 hover:text-white text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
               >
                 <FileCode2 className="w-3.5 h-3.5" />
-                <span>File (.json / .txt)</span>
+                <span>{t.cookies.fileBtn}</span>
               </button>
             </div>
           </div>
@@ -653,15 +651,13 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
             onChange={(e) => setImportText(e.target.value)}
             rows={7}
             spellCheck={false}
-            placeholder={'Paste JSON array (Cookie-Editor / CDP) or Netscape HTTP Cookie File (.txt) lines...\n\nNetscape example:\n#HttpOnly_.example.com\tTRUE\t/\tTRUE\t1893456000\tsession_id\tabc123'}
+            placeholder={t.cookies.importPlaceholder}
             className="w-full p-3 rounded-lg bg-[#080808] border border-[#242424] text-xs font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-[#444] resize-y"
           />
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span className="text-[11px] text-zinc-500">
-              {isLive
-                ? 'Profile is running — cookies will be injected immediately into the live Chromium session.'
-                : 'Profile is stopped — cookies will be injected automatically on next launch.'}
+              {isLive ? t.cookies.hintLive : t.cookies.hintStopped}
             </span>
             <button
               type="button"
@@ -672,10 +668,10 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
               <Upload className="w-3.5 h-3.5" />
               <span>
                 {isImporting
-                  ? 'Injecting...'
+                  ? t.cookies.injecting
                   : isLive
-                    ? 'Inject Live'
-                    : 'Save to Profile'}
+                    ? t.cookies.injectLive
+                    : t.cookies.saveProfile}
               </span>
             </button>
           </div>
@@ -731,7 +727,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>Copy</span>
+                <span>{t.cookies.copyBtn}</span>
               </button>
 
               <button
@@ -741,7 +737,7 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
                 className="h-7 px-3 rounded-md bg-[#fafafa] hover:bg-zinc-200 text-[#080808] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Download File</span>
+                <span>{t.cookies.downloadBtn}</span>
               </button>
             </div>
           </div>
@@ -751,14 +747,14 @@ export const CookieVaultPanel: React.FC<CookieVaultPanelProps> = ({
             rows={7}
             value={
               !exportData
-                ? 'Generating export...'
+                ? t.cookies.generatingExport
                 : exportData.count === 0
                   ? ''
                   : exportFormat === 'json'
                     ? exportData.json
                     : exportData.netscape
             }
-            placeholder="No cookies available to export."
+            placeholder={t.cookies.exportEmpty}
             className="w-full p-3 rounded-lg bg-[#080808] border border-[#242424] text-xs font-mono text-zinc-300 focus:outline-none resize-y"
           />
         </div>

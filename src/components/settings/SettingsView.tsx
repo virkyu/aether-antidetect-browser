@@ -218,19 +218,35 @@ export const SettingsView: React.FC = () => {
               <Select
                 value={expectedCountry}
                 onChange={(val) => setExpectedCountry(String(val))}
-                options={[
-                  { value: 'PL', label: '🇵🇱 Poland (PL)' },
-                  { value: 'DE', label: '🇩🇪 Germany (DE)' },
-                  { value: 'GB', label: '🇬🇧 United Kingdom (GB)' },
-                  { value: 'US', label: '🇺🇸 United States (US)' },
-                  { value: 'NL', label: '🇳🇱 Netherlands (NL)' },
-                  { value: 'FR', label: '🇫🇷 France (FR)' },
-                  { value: 'CZ', label: '🇨🇿 Czechia (CZ)' },
-                  { value: 'ES', label: '🇪🇸 Spain (ES)' },
-                  { value: 'IT', label: '🇮🇹 Italy (IT)' },
-                  { value: 'UA', label: '🇺🇦 Ukraine (UA)' },
-                  { value: 'ALL', label: '🌍 Any Country (Disable country alert)' },
-                ]}
+                options={
+                  language === 'pl'
+                    ? [
+                        { value: 'PL', label: '🇵🇱 Polska (PL)' },
+                        { value: 'DE', label: '🇩🇪 Niemcy (DE)' },
+                        { value: 'GB', label: '🇬🇧 Wielka Brytania (GB)' },
+                        { value: 'US', label: '🇺🇸 Stany Zjednoczone (US)' },
+                        { value: 'NL', label: '🇳🇱 Holandia (NL)' },
+                        { value: 'FR', label: '🇫🇷 Francja (FR)' },
+                        { value: 'CZ', label: '🇨🇿 Czechy (CZ)' },
+                        { value: 'ES', label: '🇪🇸 Hiszpania (ES)' },
+                        { value: 'IT', label: '🇮🇹 Włochy (IT)' },
+                        { value: 'UA', label: '🇺🇦 Ukraina (UA)' },
+                        { value: 'ALL', label: '🌍 Dowolny kraj (Wyłącz alert kraju)' },
+                      ]
+                    : [
+                        { value: 'PL', label: '🇵🇱 Poland (PL)' },
+                        { value: 'DE', label: '🇩🇪 Germany (DE)' },
+                        { value: 'GB', label: '🇬🇧 United Kingdom (GB)' },
+                        { value: 'US', label: '🇺🇸 United States (US)' },
+                        { value: 'NL', label: '🇳🇱 Netherlands (NL)' },
+                        { value: 'FR', label: '🇫🇷 France (FR)' },
+                        { value: 'CZ', label: '🇨🇿 Czechia (CZ)' },
+                        { value: 'ES', label: '🇪🇸 Spain (ES)' },
+                        { value: 'IT', label: '🇮🇹 Italy (IT)' },
+                        { value: 'UA', label: '🇺🇦 Ukraine (UA)' },
+                        { value: 'ALL', label: '🌍 Any Country (Disable country alert)' },
+                      ]
+                }
                 triggerClassName="h-8.5 text-xs"
               />
               <span className="text-[11px] text-muted-foreground block mt-1.5">

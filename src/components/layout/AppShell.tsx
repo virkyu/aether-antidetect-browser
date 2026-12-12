@@ -197,7 +197,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             size="icon"
             onClick={() => setCollapsed(!collapsed)}
             className="group h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent shrink-0 ml-1"
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
           >
             {collapsed ? (
               <ChevronRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
@@ -212,7 +212,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <button
             onClick={openCreateModal}
             className="group relative overflow-hidden w-full h-10 rounded-lg bg-primary hover:bg-primary/90 hover:shadow-md active:scale-[0.96] text-primary-foreground flex items-center justify-center gap-2 shadow-sm transition-all duration-200 ease-out cursor-pointer select-none px-2 font-black"
-            title="Create Profile"
+            title={t.nav.createProfile}
           >
             <PlusCircle className="w-5 h-5 text-primary-foreground stroke-[2.5] shrink-0 transition-transform duration-300 ease-out group-hover:rotate-90 group-hover:scale-110" />
             {!collapsed && (
