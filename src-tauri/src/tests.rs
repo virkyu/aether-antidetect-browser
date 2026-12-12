@@ -142,6 +142,8 @@ mod tests {
             is_mobile: false,
             fraud_score: score,
             risk_level: if score >= 55 { "high".to_string() } else { "clean".to_string() },
+            scamalytics_score: Some(score),
+            scamalytics: None,
             expected_country: "PL".to_string(),
             country_matches_expected: cc == "PL",
             profile_timezone: "Europe/Warsaw".to_string(),
@@ -198,14 +200,77 @@ mod tests {
         assert_eq!(all[0].ip, "83.22.14.101");
         assert_eq!(all[0].profile_id, "prof-2");
         assert_eq!(all[0].seen_count, 2);
+        assert_eq!(all[0].scamalytics_score, Some(5));
         assert_eq!(all[1].ip, "185.199.108.42");
         assert_eq!(all[1].source, "refresh");
+        assert_eq!(all[1].scamalytics_score, Some(65));
 
         // 6. Clear single profile keeps prof-1 intact
         clear_ip_history_in_db(&pool, Some("prof-2")).await.unwrap();
         let remaining = load_ip_history_from_db(&pool, None, 20).await.unwrap();
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().all(|e| e.profile_id == "prof-1"));
+    }
+
+    #[test]
+    fn test_scamalytics_html_parser_clean_and_high_risk() {
+        use crate::browser::guardian::parse_scamalytics_html;
+
+        let clean_html = r#"
+        <html><body>
+          <div class="panel_title high_risk" style="background-color: #009a60">Low Risk</div>
+          <div class="score_bar"><div class="score">Fraud Score: 4</div></div>
+          <div class="panel_body">We consider <b>web traffic</b> from <b>8.8.8.8</b> to present a low fraud risk.</div>
+          <pre>"ip":"8.8.8.8", "score":"4", "risk":"low", "is_blacklisted_external": false</pre>
+          <table>
+            <tr><th>Datacenter</th><td>Yes</td></tr>
+            <tr><th>Firehol</th><td>No</td></tr>
+            <tr><th>Anonymizing VPN</th><td>No</td></tr>
+            <tr><th>Tor Exit Node</th><td>No</td></tr>
+            <tr><th>Server</th><td>Yes</td></tr>
+            <tr><th>Public Proxy</th><td>No</td></tr>
+            <tr><th>Web Proxy</th><td>No</td></tr>
+            <tr><th>Residential Proxy</th><td>No</td></tr>
+          </table>
+        </body></html>
+        "#;
+
+        let clean = parse_scamalytics_html("8.8.8.8", clean_html).expect("Should parse clean IP HTML");
+        assert_eq!(clean.score, Some(4));
+        assert_eq!(clean.risk, "Low Risk");
+        assert_eq!(clean.url, "https://scamalytics.com/ip/8.8.8.8");
+        assert_eq!(clean.is_blacklisted_external, Some(false));
+        assert_eq!(clean.datacenter, Some(true));
+        assert_eq!(clean.anonymizing_vpn, Some(false));
+        assert_eq!(clean.server, Some(true));
+        assert!(clean.blacklists.is_empty());
+        assert!(clean.fetched_ok);
+
+        let risky_html = r#"
+        <html><body>
+          <div class="panel_title high_risk">Very High Risk</div>
+          <div class="score">Fraud Score: 89</div>
+          <pre>"ip":"185.220.101.4", "score":"89", "risk":"very high", "is_blacklisted_external": true</pre>
+          <table>
+            <tr><th>Firehol</th><td><span class="risk">Yes</span></td></tr>
+            <tr><th>Spamhaus</th><td>Yes</td></tr>
+            <tr><th>Anonymizing VPN</th><td>Yes</td></tr>
+            <tr><th>Tor Exit Node</th><td>Yes</td></tr>
+            <tr><th>Residential Proxy</th><td>No</td></tr>
+            <tr><th>Public Proxy</th><td>Yes</td></tr>
+          </table>
+        </body></html>
+        "#;
+
+        let risky = parse_scamalytics_html("185.220.101.4", risky_html).expect("Should parse risky IP HTML");
+        assert_eq!(risky.score, Some(89));
+        assert_eq!(risky.risk, "Very High Risk");
+        assert_eq!(risky.is_blacklisted_external, Some(true));
+        assert_eq!(risky.anonymizing_vpn, Some(true));
+        assert_eq!(risky.tor_exit_node, Some(true));
+        assert_eq!(risky.public_proxy, Some(true));
+        assert_eq!(risky.residential_proxy, Some(false));
+        assert_eq!(risky.blacklists, vec!["Firehol".to_string(), "Spamhaus".to_string()]);
     }
 
     #[tokio::test]

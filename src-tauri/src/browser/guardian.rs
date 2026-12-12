@@ -45,6 +45,26 @@ pub struct FraudFactor {
     pub severity: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ScamalyticsReport {
+    pub score: Option<i32>,
+    pub risk: String,
+    pub url: String,
+    pub summary: String,
+    pub is_blacklisted_external: Option<bool>,
+    pub datacenter: Option<bool>,
+    pub anonymizing_vpn: Option<bool>,
+    pub tor_exit_node: Option<bool>,
+    pub server: Option<bool>,
+    pub public_proxy: Option<bool>,
+    pub web_proxy: Option<bool>,
+    pub residential_proxy: Option<bool>,
+    pub blacklists: Vec<String>,
+    pub fetched_ok: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IpCheckReport {
@@ -63,6 +83,10 @@ pub struct IpCheckReport {
     pub is_mobile: bool,
     pub fraud_score: i32,
     pub risk_level: String,
+    #[serde(default)]
+    pub scamalytics_score: Option<i32>,
+    #[serde(default)]
+    pub scamalytics: Option<ScamalyticsReport>,
     pub expected_country: String,
     pub country_matches_expected: bool,
     pub profile_timezone: String,
@@ -107,6 +131,8 @@ pub struct IpHistoryEntry {
     pub isp: String,
     pub fraud_score: i32,
     pub risk_level: String,
+    #[serde(default)]
+    pub scamalytics_score: Option<i32>,
     pub is_proxy: bool,
     pub is_hosting: bool,
     pub is_mobile: bool,
@@ -432,6 +458,7 @@ pub async fn ensure_ip_history_table(pool: &SqlitePool) -> Result<(), String> {
             isp TEXT NOT NULL,
             fraud_score INTEGER NOT NULL,
             risk_level TEXT NOT NULL,
+            scamalytics_score INTEGER,
             is_proxy INTEGER NOT NULL DEFAULT 0,
             is_hosting INTEGER NOT NULL DEFAULT 0,
             is_mobile INTEGER NOT NULL DEFAULT 0,
@@ -450,6 +477,12 @@ pub async fn ensure_ip_history_table(pool: &SqlitePool) -> Result<(), String> {
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
+
+    // Upgrade existing SQLite databases created prior to Scamalytics tracking
+    let _ = sqlx::query("ALTER TABLE guardian_ip_history ADD COLUMN scamalytics_score INTEGER")
+        .execute(pool)
+        .await;
+
     Ok(())
 }
 
@@ -504,6 +537,7 @@ pub async fn record_ip_history_entry(
                     isp = ?,
                     fraud_score = ?,
                     risk_level = ?,
+                    scamalytics_score = ?,
                     is_proxy = ?,
                     is_hosting = ?,
                     is_mobile = ?,
@@ -521,6 +555,7 @@ pub async fn record_ip_history_entry(
             .bind(if !report.isp.is_empty() { &report.isp } else { &report.org })
             .bind(report.fraud_score)
             .bind(&report.risk_level)
+            .bind(report.scamalytics_score)
             .bind(if report.is_proxy { 1 } else { 0 })
             .bind(if report.is_hosting { 1 } else { 0 })
             .bind(if report.is_mobile { 1 } else { 0 })
@@ -540,9 +575,9 @@ pub async fn record_ip_history_entry(
         r#"
         INSERT INTO guardian_ip_history (
             id, profile_id, profile_name, ip, country_code, country_name, city, isp,
-            fraud_score, risk_level, is_proxy, is_hosting, is_mobile, proxy_used,
-            proxy_id, proxy_title, source, checked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            fraud_score, risk_level, scamalytics_score, is_proxy, is_hosting, is_mobile,
+            proxy_used, proxy_id, proxy_title, source, checked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(Uuid::new_v4().to_string())
@@ -555,6 +590,7 @@ pub async fn record_ip_history_entry(
     .bind(if !report.isp.is_empty() { &report.isp } else { &report.org })
     .bind(report.fraud_score)
     .bind(&report.risk_level)
+    .bind(report.scamalytics_score)
     .bind(if report.is_proxy { 1 } else { 0 })
     .bind(if report.is_hosting { 1 } else { 0 })
     .bind(if report.is_mobile { 1 } else { 0 })
@@ -589,8 +625,9 @@ pub async fn load_ip_history_from_db(
         r#"
         SELECT
             g1.id, g1.profile_id, g1.profile_name, g1.ip, g1.country_code, g1.country_name,
-            g1.city, g1.isp, g1.fraud_score, g1.risk_level, g1.is_proxy, g1.is_hosting,
-            g1.is_mobile, g1.proxy_used, g1.proxy_id, g1.proxy_title, g1.source, g1.checked_at,
+            g1.city, g1.isp, g1.fraud_score, g1.risk_level, g1.scamalytics_score,
+            g1.is_proxy, g1.is_hosting, g1.is_mobile, g1.proxy_used, g1.proxy_id,
+            g1.proxy_title, g1.source, g1.checked_at,
             (SELECT COUNT(*) FROM guardian_ip_history g2 WHERE g2.ip = g1.ip) AS seen_count
         FROM guardian_ip_history g1
         WHERE (? IS NULL OR g1.profile_id = ?)
@@ -618,6 +655,7 @@ pub async fn load_ip_history_from_db(
             isp: row.get("isp"),
             fraud_score: row.get("fraud_score"),
             risk_level: row.get("risk_level"),
+            scamalytics_score: row.try_get("scamalytics_score").ok().flatten(),
             is_proxy: row.get::<i64, _>("is_proxy") != 0,
             is_hosting: row.get::<i64, _>("is_hosting") != 0,
             is_mobile: row.get::<i64, _>("is_mobile") != 0,
@@ -867,6 +905,356 @@ pub fn compute_fraud_analytics(
     (clamped, risk_level, country_matches, tz_matches, factors)
 }
 
+fn strip_html_tags_and_entities(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = out
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_tag_inner<'a>(html: &'a str, marker: &str, close_tag: &str) -> Option<&'a str> {
+    let start = html.find(marker)?;
+    let rest = &html[start + marker.len()..];
+    let gt_offset = rest.find('>')?;
+    let body = &rest[gt_offset + 1..];
+    let end = body.find(close_tag)?;
+    Some(body[..end].trim())
+}
+
+fn extract_scamalytics_json_field(html: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let idx = html.find(&needle)?;
+    let rest = html[idx + needle.len()..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    if let Some(after_quote) = rest.strip_prefix('"') {
+        let end = after_quote.find('"')?;
+        return Some(after_quote[..end].trim().to_string());
+    }
+    let end = rest.find([',', '\n', '}', '<']).unwrap_or(rest.len());
+    Some(rest[..end].trim().to_string())
+}
+
+fn extract_scamalytics_table_rows(html: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut cursor = html;
+    while let Some(tr_start) = cursor.find("<tr>") {
+        let after_tr = &cursor[tr_start + 4..];
+        let Some(tr_end) = after_tr.find("</tr>") else {
+            break;
+        };
+        let row_html = &after_tr[..tr_end];
+        cursor = &after_tr[tr_end + 5..];
+
+        let Some(th_start) = row_html.find("<th") else {
+            continue;
+        };
+        let th_rest = &row_html[th_start..];
+        let Some(th_gt) = th_rest.find('>') else {
+            continue;
+        };
+        let th_body = &th_rest[th_gt + 1..];
+        let Some(th_close) = th_body.find("</th>") else {
+            continue;
+        };
+        let key = strip_html_tags_and_entities(&th_body[..th_close]);
+        if key.is_empty() {
+            continue;
+        }
+
+        let td_area = &th_body[th_close + 5..];
+        let Some(td_start) = td_area.find("<td") else {
+            continue;
+        };
+        let td_rest = &td_area[td_start..];
+        let Some(td_gt) = td_rest.find('>') else {
+            continue;
+        };
+        let td_body = &td_rest[td_gt + 1..];
+        let Some(td_close) = td_body.find("</td>") else {
+            continue;
+        };
+        let val = strip_html_tags_and_entities(&td_body[..td_close]);
+        if !val.is_empty() || !map.contains_key(&key) {
+            map.insert(key, val);
+        }
+    }
+    map
+}
+
+fn parse_yes_no_flag(rows: &HashMap<String, String>, key: &str) -> Option<bool> {
+    let raw = rows.get(key)?.trim().to_ascii_lowercase();
+    match raw.as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn summarize_scamalytics_body(raw_body: &str) -> String {
+    let clean = strip_html_tags_and_entities(raw_body);
+    if clean.len() <= 320 {
+        return clean;
+    }
+    let slice = &clean[..320];
+    if let Some(dot) = slice.rfind(". ") {
+        return clean[..=dot].trim().to_string();
+    }
+    format!("{}...", slice.trim_end())
+}
+
+pub fn parse_scamalytics_html(ip: &str, html: &str) -> Result<ScamalyticsReport, String> {
+    let trimmed_ip = ip.trim();
+    let url = format!("https://scamalytics.com/ip/{}", trimmed_ip);
+
+    // 1. Score from `<div class="score">Fraud Score: 0</div>` or JSON preview `"score":"0"`
+    let div_score = extract_tag_inner(html, "<div class=\"score\"", "</div>")
+        .and_then(|s| s.rsplit(|c: char| !c.is_ascii_digit()).find(|tok| !tok.is_empty()))
+        .and_then(|digits| digits.parse::<i32>().ok());
+    let json_score = extract_scamalytics_json_field(html, "score")
+        .and_then(|s| s.parse::<i32>().ok());
+    let score = div_score.or(json_score).map(|n| n.clamp(0, 100));
+
+    // 2. Risk label from `<div class="panel_title ...">Low Risk</div>` or `"risk":"low"`
+    let div_risk = extract_tag_inner(html, "<div class=\"panel_title", "</div>")
+        .map(strip_html_tags_and_entities)
+        .filter(|s| !s.is_empty());
+    let json_risk = extract_scamalytics_json_field(html, "risk").filter(|s| !s.is_empty());
+    let risk = match (div_risk, json_risk) {
+        (Some(title), _) => title,
+        (None, Some(r)) => match r.to_ascii_lowercase().as_str() {
+            "very low" | "very_low" => "Very Low Risk".to_string(),
+            "low" => "Low Risk".to_string(),
+            "medium" => "Medium Risk".to_string(),
+            "high" => "High Risk".to_string(),
+            "very high" | "very_high" => "Very High Risk".to_string(),
+            _ => r,
+        },
+        (None, None) => String::new(),
+    };
+
+    if score.is_none() && risk.is_empty() {
+        return Err("Scamalytics response did not contain IP Fraud Score telemetry".to_string());
+    }
+
+    let is_blacklisted_external = extract_scamalytics_json_field(html, "is_blacklisted_external")
+        .and_then(|v| match v.to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        });
+
+    let summary = extract_tag_inner(html, "<div class=\"panel_body\"", "</div>")
+        .map(summarize_scamalytics_body)
+        .unwrap_or_default();
+
+    let rows = extract_scamalytics_table_rows(html);
+    let mut blacklists = Vec::new();
+    for bl in ["Firehol", "IP2ProxyLite", "IPsum", "Spamhaus", "X4Bnet Spambot"] {
+        if parse_yes_no_flag(&rows, bl) == Some(true) {
+            blacklists.push(bl.to_string());
+        }
+    }
+
+    Ok(ScamalyticsReport {
+        score,
+        risk: if risk.is_empty() {
+            score
+                .map(|s| {
+                    if s >= 75 {
+                        "Very High Risk".to_string()
+                    } else if s >= 50 {
+                        "High Risk".to_string()
+                    } else if s >= 25 {
+                        "Medium Risk".to_string()
+                    } else {
+                        "Low Risk".to_string()
+                    }
+                })
+                .unwrap_or_else(|| "Unknown".to_string())
+        } else {
+            risk
+        },
+        url,
+        summary,
+        is_blacklisted_external,
+        datacenter: parse_yes_no_flag(&rows, "Datacenter"),
+        anonymizing_vpn: parse_yes_no_flag(&rows, "Anonymizing VPN"),
+        tor_exit_node: parse_yes_no_flag(&rows, "Tor Exit Node"),
+        server: parse_yes_no_flag(&rows, "Server"),
+        public_proxy: parse_yes_no_flag(&rows, "Public Proxy"),
+        web_proxy: parse_yes_no_flag(&rows, "Web Proxy"),
+        residential_proxy: parse_yes_no_flag(&rows, "Residential Proxy"),
+        blacklists,
+        fetched_ok: true,
+        error: None,
+    })
+}
+
+async fn fetch_scamalytics_report(ip: &str) -> ScamalyticsReport {
+    let trimmed = ip.trim();
+    let url = format!("https://scamalytics.com/ip/{}", trimmed);
+    if trimmed.is_empty() || trimmed == "Offline / Timeout" || trimmed == "Unknown" {
+        return ScamalyticsReport {
+            url,
+            error: Some("No valid IP available for Scamalytics lookup".to_string()),
+            ..Default::default()
+        };
+    }
+
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(7))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ScamalyticsReport {
+                url,
+                error: Some(format!("HTTP client build failed: {}", e)),
+                ..Default::default()
+            };
+        }
+    };
+
+    let resp = match client
+        .get(&url)
+        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return ScamalyticsReport {
+                url,
+                error: Some(format!("Scamalytics lookup failed: {}", e)),
+                ..Default::default()
+            };
+        }
+    };
+
+    if !resp.status().is_success() {
+        return ScamalyticsReport {
+            url,
+            error: Some(format!("Scamalytics returned HTTP {}", resp.status())),
+            ..Default::default()
+        };
+    }
+
+    let html = match resp.text().await {
+        Ok(text) => text,
+        Err(e) => {
+            return ScamalyticsReport {
+                url,
+                error: Some(format!("Failed reading Scamalytics body: {}", e)),
+                ..Default::default()
+            };
+        }
+    };
+
+    match parse_scamalytics_html(trimmed, &html) {
+        Ok(report) => report,
+        Err(err) => ScamalyticsReport {
+            url,
+            error: Some(err),
+            ..Default::default()
+        },
+    }
+}
+
+async fn finalize_with_scamalytics(report: &mut IpCheckReport) {
+    let scam = fetch_scamalytics_report(&report.ip).await;
+    if let Some(scam_score) = scam.score {
+        report.scamalytics_score = Some(scam_score);
+        let delta = (scam_score - report.fraud_score).max(0);
+        let sev = if scam_score >= 60 {
+            "high"
+        } else if scam_score >= 25 {
+            "warn"
+        } else {
+            "good"
+        };
+        report.factors.push(FraudFactor {
+            label: format!("Scamalytics IP Fraud Score: {}/100 ({})", scam_score, scam.risk),
+            points: if delta > 0 { delta } else { scam_score },
+            severity: sev.to_string(),
+        });
+
+        if scam.anonymizing_vpn == Some(true) {
+            report.is_proxy = true;
+            report.factors.push(FraudFactor {
+                label: "Scamalytics detected Anonymizing VPN".to_string(),
+                points: 0,
+                severity: "high".to_string(),
+            });
+        }
+        if scam.residential_proxy == Some(true) {
+            report.is_proxy = true;
+            report.factors.push(FraudFactor {
+                label: "Scamalytics flagged Residential Proxy infrastructure".to_string(),
+                points: 0,
+                severity: "warn".to_string(),
+            });
+        }
+        if scam.public_proxy == Some(true) || scam.web_proxy == Some(true) {
+            report.is_proxy = true;
+            report.factors.push(FraudFactor {
+                label: "Scamalytics detected Public / Web Proxy".to_string(),
+                points: 0,
+                severity: "high".to_string(),
+            });
+        }
+        if scam.tor_exit_node == Some(true) {
+            report.is_proxy = true;
+            report.factors.push(FraudFactor {
+                label: "Scamalytics detected Tor Exit Node".to_string(),
+                points: 0,
+                severity: "high".to_string(),
+            });
+        }
+        if !scam.blacklists.is_empty() {
+            report.factors.push(FraudFactor {
+                label: format!("Scamalytics Blacklists matched: {}", scam.blacklists.join(", ")),
+                points: 0,
+                severity: "high".to_string(),
+            });
+        }
+        if scam.datacenter == Some(true) {
+            report.is_hosting = true;
+        }
+
+        if scam_score > report.fraud_score {
+            report.fraud_score = scam_score;
+            report.risk_level = if report.fraud_score >= 60 {
+                "high".to_string()
+            } else if report.fraud_score >= 30 {
+                "medium".to_string()
+            } else {
+                "clean".to_string()
+            };
+        }
+    }
+    report.scamalytics = Some(scam);
+}
+
 async fn inspect_ip_and_fraud(
     upstream: Option<&UpstreamProxyConfig>,
     proxy_meta: Option<&GuardianProxyMeta>,
@@ -928,7 +1316,7 @@ async fn inspect_ip_and_fraud(
                     &fp.timezone,
                 );
 
-                return IpCheckReport {
+                let mut report = IpCheckReport {
                     ip: data.query.unwrap_or_else(|| "Unknown".to_string()),
                     country_code: cc,
                     country_name: data.country.unwrap_or_else(|| "Unknown".to_string()),
@@ -944,6 +1332,8 @@ async fn inspect_ip_and_fraud(
                     is_mobile,
                     fraud_score: score,
                     risk_level,
+                    scamalytics_score: None,
+                    scamalytics: None,
                     expected_country: settings.expected_country.clone(),
                     country_matches_expected: country_ok,
                     profile_timezone: fp.timezone.clone(),
@@ -956,6 +1346,8 @@ async fn inspect_ip_and_fraud(
                     factors,
                     error: None,
                 };
+                finalize_with_scamalytics(&mut report).await;
+                return report;
             }
         }
     }
@@ -989,7 +1381,7 @@ async fn inspect_ip_and_fraud(
                     &fp.timezone,
                 );
 
-                return IpCheckReport {
+                let mut report = IpCheckReport {
                     ip: data.ip.unwrap_or_else(|| "Unknown".to_string()),
                     country_code: cc,
                     country_name: data.country.unwrap_or_else(|| "Unknown".to_string()),
@@ -1005,6 +1397,8 @@ async fn inspect_ip_and_fraud(
                     is_mobile: false,
                     fraud_score: score,
                     risk_level,
+                    scamalytics_score: None,
+                    scamalytics: None,
                     expected_country: settings.expected_country.clone(),
                     country_matches_expected: country_ok,
                     profile_timezone: fp.timezone.clone(),
@@ -1017,6 +1411,8 @@ async fn inspect_ip_and_fraud(
                     factors,
                     error: None,
                 };
+                finalize_with_scamalytics(&mut report).await;
+                return report;
             }
         }
     }
@@ -1057,6 +1453,8 @@ fn error_report(
         is_mobile: false,
         fraud_score: 100,
         risk_level: "high".to_string(),
+        scamalytics_score: None,
+        scamalytics: None,
         expected_country: settings.expected_country.clone(),
         country_matches_expected: false,
         profile_timezone: fp.timezone.clone(),
@@ -1398,6 +1796,24 @@ async fn handle_api_simulate_ip_change(
                 is_mobile: false,
                 fraud_score: 5,
                 risk_level: "clean".to_string(),
+                scamalytics_score: Some(2),
+                scamalytics: Some(ScamalyticsReport {
+                    score: Some(2),
+                    risk: "Low Risk".to_string(),
+                    url: "https://scamalytics.com/ip/83.22.14.101".to_string(),
+                    summary: "Simulated residential ISP baseline IP with minimal web fraud activity.".to_string(),
+                    is_blacklisted_external: Some(false),
+                    datacenter: Some(false),
+                    anonymizing_vpn: Some(false),
+                    tor_exit_node: Some(false),
+                    server: Some(false),
+                    public_proxy: Some(false),
+                    web_proxy: Some(false),
+                    residential_proxy: Some(false),
+                    blacklists: vec![],
+                    fetched_ok: true,
+                    error: None,
+                }),
                 expected_country: settings.expected_country.clone(),
                 country_matches_expected: true,
                 profile_timezone: sess.fp.timezone.clone(),
@@ -1411,7 +1827,7 @@ async fn handle_api_simulate_ip_change(
                 error: None,
             });
 
-        let (score, risk_level, country_ok, tz_ok, factors) = compute_fraud_analytics(
+        let (score, risk_level, country_ok, tz_ok, mut factors) = compute_fraud_analytics(
             "DE",
             "Europe/Berlin",
             "Hetzner Online GmbH",
@@ -1424,6 +1840,11 @@ async fn handle_api_simulate_ip_change(
             &settings.expected_country,
             &sess.fp.timezone,
         );
+        factors.push(FraudFactor {
+            label: "Scamalytics IP Fraud Score: 74/100 (High Risk)".to_string(),
+            points: 74,
+            severity: "high".to_string(),
+        });
 
         let new_rep = IpCheckReport {
             ip: "185.199.108.42".to_string(),
@@ -1439,8 +1860,26 @@ async fn handle_api_simulate_ip_change(
             is_proxy: true,
             is_hosting: true,
             is_mobile: false,
-            fraud_score: score,
+            fraud_score: score.max(74),
             risk_level,
+            scamalytics_score: Some(74),
+            scamalytics: Some(ScamalyticsReport {
+                score: Some(74),
+                risk: "High Risk".to_string(),
+                url: "https://scamalytics.com/ip/185.199.108.42".to_string(),
+                summary: "Simulated datacenter IP change alert flagged as commercial hosting / anonymizing proxy.".to_string(),
+                is_blacklisted_external: Some(false),
+                datacenter: Some(true),
+                anonymizing_vpn: Some(true),
+                tor_exit_node: Some(false),
+                server: Some(true),
+                public_proxy: Some(false),
+                web_proxy: Some(false),
+                residential_proxy: Some(false),
+                blacklists: vec![],
+                fetched_ok: true,
+                error: None,
+            }),
             expected_country: settings.expected_country.clone(),
             country_matches_expected: country_ok,
             profile_timezone: sess.fp.timezone.clone(),
