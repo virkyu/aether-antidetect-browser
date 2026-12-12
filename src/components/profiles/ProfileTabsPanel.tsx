@@ -24,6 +24,7 @@ interface ProfileTabsPanelProps {
 }
 
 const QUICK_CHECKS = [
+  { label: 'scamalytics.com/ip', url: 'https://scamalytics.com/ip' },
   { label: 'whoer.net', url: 'https://whoer.net/' },
   { label: 'browserleaks/ip', url: 'https://browserleaks.com/ip' },
   { label: 'pixelscan.net', url: 'https://pixelscan.net/' },

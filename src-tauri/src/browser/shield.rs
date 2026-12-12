@@ -817,8 +817,10 @@ fetchIpState();
       const newIp = alert.newReport?.ip || '?';
       const newCountry = alert.newReport?.countryCode || '??';
       const newScore = alert.newReport?.fraudScore ?? 0;
-      const newIsp = alert.newReport?.isp || alert.newReport?.org || 'Nieznany dostawca';
+      const newIsp = alert.newReport?.isp || alert.newReport?.org || 'Unknown ISP';
       const isProxyFlag = alert.newReport?.isProxy || alert.newReport?.isHosting;
+      const scamScore = alert.newReport?.scamalyticsScore;
+      const scamSuffix = (typeof scamScore === 'number') ? ` · Scamalytics: ${{scamScore}}/100` : '';
 
       shadow.innerHTML = `
         <style>
@@ -926,7 +928,7 @@ fetchIpState();
                 <div class="box-label">New IP</div>
                 <div class="ip">${{escapeHtml(newIp)}}</div>
                 <div class="meta">Country: ${{escapeHtml(newCountry)}} · ${{escapeHtml(newIsp)}}</div>
-                <span class="score-pill">Fraud: ${{newScore}}/100${{isProxyFlag ? ' · Proxy/DC' : ''}}</span>
+                <span class="score-pill">Fraud: ${{newScore}}/100${{scamSuffix}}${{isProxyFlag ? ' · Proxy/DC' : ''}}</span>
               </div>
             </div>
             <p class="question">Do you want to continue your session on this page with the new IP address?</p>

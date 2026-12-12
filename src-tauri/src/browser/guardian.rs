@@ -2311,6 +2311,71 @@ fn render_start_html(
       background: var(--fg);
       transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     }}
+    .scam-hero-row {{
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--fg-muted);
+    }}
+    .scam-hero-link {{
+      color: var(--fg);
+      text-decoration: none;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }}
+    .scam-hero-link:hover {{ text-decoration: underline; }}
+
+    /* Scamalytics Threat Intel Matrix */
+    .scam-summary {{
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--fg-secondary);
+    }}
+    .scam-grid {{
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }}
+    @media (max-width: 720px) {{
+      .scam-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    }}
+    .scam-cell {{
+      background: var(--bg);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }}
+    .scam-k {{
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--fg-muted);
+    }}
+    .scam-v {{
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+    }}
+    .scam-v.muted {{ color: var(--fg-secondary); font-weight: 500; }}
 
     /* Hairline 4-Cell Telemetry Grid */
     .telemetry-grid {{
@@ -2753,6 +2818,13 @@ fn render_start_html(
           <div class="meter-track">
             <div class="meter-fill" id="fraud-meter"></div>
           </div>
+          <div class="scam-hero-row">
+            <span>SCAMALYTICS</span>
+            <a class="scam-hero-link" id="scam-hero-link" href="https://scamalytics.com/ip" target="_blank" rel="noreferrer">
+              <span id="scam-hero-score">Checking...</span>
+              <svg class="lucide" style="width:11px;height:11px;" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </a>
+          </div>
         </div>
       </div>
 
@@ -2768,7 +2840,7 @@ fn render_start_html(
         <div class="t-cell">
           <div class="t-label">
             <svg class="lucide" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>
-            <span>Klasyfikacja sieci</span>
+            <span>Network Classification</span>
           </div>
           <div class="t-val" id="val-proxy-status">—</div>
           <div class="t-sub" id="val-proxy-name">—</div>
@@ -2792,13 +2864,56 @@ fn render_start_html(
       </div>
     </section>
 
+    <section class="section" id="scamalytics-section">
+      <div class="section-head">
+        <div class="section-title">
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+          <span>Scamalytics IP Analytics</span>
+          <span class="tag" id="scam-risk-badge">SCANNING</span>
+        </div>
+        <a class="btn btn-sm" id="scam-open-btn" href="https://scamalytics.com/ip" target="_blank" rel="noreferrer" style="text-decoration:none;">
+          <span>scamalytics.com/ip/</span>
+          <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </a>
+      </div>
+      <div class="scam-summary" id="scam-summary">
+        Querying Scamalytics threat intelligence for exit IP...
+      </div>
+      <div class="scam-grid">
+        <div class="scam-cell">
+          <span class="scam-k">Scamalytics Score</span>
+          <span class="scam-v" id="scam-grid-score">—</span>
+        </div>
+        <div class="scam-cell">
+          <span class="scam-k">Anonymizing VPN</span>
+          <span class="scam-v muted" id="scam-grid-vpn">—</span>
+        </div>
+        <div class="scam-cell">
+          <span class="scam-k">Residential Proxy</span>
+          <span class="scam-v muted" id="scam-grid-res">—</span>
+        </div>
+        <div class="scam-cell">
+          <span class="scam-k">Public / Web Proxy</span>
+          <span class="scam-v muted" id="scam-grid-pub">—</span>
+        </div>
+        <div class="scam-cell">
+          <span class="scam-k">Tor Exit Node</span>
+          <span class="scam-v muted" id="scam-grid-tor">—</span>
+        </div>
+        <div class="scam-cell">
+          <span class="scam-k">Server / Blacklists</span>
+          <span class="scam-v muted" id="scam-grid-bl">—</span>
+        </div>
+      </div>
+    </section>
+
     <section class="section">
       <div class="section-head">
         <div class="section-title">
           <svg class="lucide" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
           <span>Proxy Switcher &amp; Rotation</span>
         </div>
-        <span class="section-note">Hot-swap bez restartu okna</span>
+        <span class="section-note">Live hot-swap without restart</span>
       </div>
       <div class="proxy-controls">
         <select id="proxy-select" class="select-input">
@@ -2810,7 +2925,7 @@ fn render_start_html(
         </button>
         <button class="btn" onclick="refreshProxy()">
           <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-          <span>Rotuj IP</span>
+          <span>Rotate IP</span>
         </button>
       </div>
     </section>
@@ -2853,6 +2968,7 @@ fn render_start_html(
 
     <footer class="footer-links">
       <div class="link-group">
+        <a class="ext-link" id="footer-scam-link" href="https://scamalytics.com/ip" target="_blank" rel="noreferrer">scamalytics/ip <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
         <a class="ext-link" href="https://whoer.net/" target="_blank" rel="noreferrer">whoer.net <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
         <a class="ext-link" href="https://browserleaks.com/ip" target="_blank" rel="noreferrer">browserleaks/ip <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
         <a class="ext-link" href="https://browserleaks.com/webrtc" target="_blank" rel="noreferrer">webrtc-test <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></a>
@@ -2963,12 +3079,15 @@ fn render_start_html(
         const repeatTag = Number(e.seenCount || 1) > 1
           ? '<span class="hist-badge">' + esc(e.seenCount) + 'x</span>'
           : '';
-        const locMain = (e.countryCode || '--') + ' · ' + (e.countryName || 'Nieznany');
+        const locMain = (e.countryCode || '--') + ' · ' + (e.countryName || 'Unknown');
         const locSub = e.city || 'Unknown city';
-        const metaMain = (e.isp || 'Nieznany ISP') + ' (' + netTag + ')';
+        const metaMain = (e.isp || 'Unknown ISP') + ' (' + netTag + ')';
         const metaParts = [e.proxyTitle || 'Direct'];
         if (historyScope === 'all' && e.profileName) metaParts.push('Profile: ' + e.profileName);
         const fullTime = new Date(e.checkedAt).toLocaleString('en-US');
+        const scamHistTag = (typeof e.scamalyticsScore === 'number')
+          ? `<span class="hist-badge">SCAM ${{e.scamalyticsScore}}/100</span>`
+          : '';
 
         return `
           <div class="hist-row ${{isCurrent ? 'is-current' : ''}}">
@@ -2988,6 +3107,7 @@ fn render_start_html(
               <span class="hist-sub">${{esc(metaParts.join(' · '))}}</span>
             </div>
             <div class="hist-right">
+              ${{scamHistTag}}
               <span class="${{scoreCls}}">${{score}}/100</span>
               <span class="hist-time" title="${{esc(fullTime)}}">${{esc(formatHistTime(e.checkedAt))}}</span>
             </div>
@@ -3065,6 +3185,50 @@ fn render_start_html(
       document.getElementById('fraud-score').textContent = score + ' / 100';
       document.getElementById('fraud-risk-label').textContent = (r.riskLevel || 'clean').toUpperCase();
       document.getElementById('fraud-meter').style.width = score + '%';
+
+      const scam = r.scamalytics;
+      const validIpForLink = (r.ip && r.ip !== 'Offline / Timeout' && r.ip !== 'Unknown') ? r.ip : '';
+      const scamUrl = (scam && scam.url) || ('https://scamalytics.com/ip/' + encodeURIComponent(validIpForLink));
+      const scamHeroLink = document.getElementById('scam-hero-link');
+      const scamOpenBtn = document.getElementById('scam-open-btn');
+      const footerScamLink = document.getElementById('footer-scam-link');
+      if (scamHeroLink) scamHeroLink.href = scamUrl;
+      if (scamOpenBtn) scamOpenBtn.href = scamUrl;
+      if (footerScamLink) footerScamLink.href = scamUrl;
+
+      const fmtFlag = (v) => (v === true ? 'YES' : v === false ? 'NO' : 'N/A');
+      if (scam && scam.fetchedOk && typeof scam.score === 'number') {{
+        document.getElementById('scam-hero-score').textContent = scam.score + ' / 100 · ' + (scam.risk || 'CHECKED');
+        const badge = document.getElementById('scam-risk-badge');
+        badge.textContent = (scam.risk || 'CHECKED').toUpperCase();
+        badge.className = scam.score >= 55 ? 'tag tag-solid' : 'tag';
+        document.getElementById('scam-summary').textContent =
+          scam.summary || ('Scamalytics IP Fraud Score: ' + scam.score + '/100 (' + scam.risk + ').');
+        document.getElementById('scam-grid-score').textContent = scam.score + ' / 100 (' + (scam.risk || '—') + ')';
+        document.getElementById('scam-grid-vpn').textContent = fmtFlag(scam.anonymizingVpn);
+        document.getElementById('scam-grid-res').textContent = fmtFlag(scam.residentialProxy);
+        const pubOrWeb = (scam.publicProxy === true || scam.webProxy === true)
+          ? 'YES'
+          : (scam.publicProxy === false || scam.webProxy === false) ? 'NO' : 'N/A';
+        document.getElementById('scam-grid-pub').textContent = pubOrWeb;
+        document.getElementById('scam-grid-tor').textContent = fmtFlag(scam.torExitNode);
+        const blList = Array.isArray(scam.blacklists) && scam.blacklists.length > 0
+          ? scam.blacklists.join(', ')
+          : (scam.isBlacklistedExternal ? 'Listed' : 'Clean');
+        const srvLabel = scam.datacenter === true || scam.server === true ? 'Server/DC' : scam.server === false ? 'Residential/ISP' : 'N/A';
+        document.getElementById('scam-grid-bl').textContent = srvLabel + ' · ' + blList;
+      }} else {{
+        const errMsg = (scam && scam.error) || (r.error ? 'Awaiting valid IP' : 'Scamalytics lookup unavailable');
+        document.getElementById('scam-hero-score').textContent = 'Unavailable';
+        const badge = document.getElementById('scam-risk-badge');
+        badge.textContent = 'UNAVAILABLE';
+        badge.className = 'tag';
+        document.getElementById('scam-summary').textContent = errMsg;
+        ['scam-grid-score','scam-grid-vpn','scam-grid-res','scam-grid-pub','scam-grid-tor','scam-grid-bl'].forEach((id) => {{
+          const el = document.getElementById(id);
+          if (el) el.textContent = '—';
+        }});
+      }}
 
       document.getElementById('val-country').textContent = r.countryName + ' (' + r.countryCode + ')';
       document.getElementById('val-city').textContent = [r.city, r.region].filter(Boolean).join(', ') || 'No location data';
@@ -3266,6 +3430,7 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
         <div class="row" id="new-country">—</div>
         <div class="row" id="new-isp">—</div>
         <div class="row" id="new-score" style="color:var(--fg);font-weight:700;">—</div>
+        <div class="row" id="new-scam" style="color:var(--fg-secondary);">—</div>
       </div>
     </div>
 
@@ -3279,6 +3444,10 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
         <svg class="lucide" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
         <span>Accept New IP &amp; Continue</span>
       </button>
+      <a class="btn" id="btn-open-scam" href="https://scamalytics.com/ip" target="_blank" rel="noreferrer" style="text-decoration:none;">
+        <svg class="lucide" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        <span>Open Scamalytics</span>
+      </a>
       <button class="btn" onclick="refreshProxy()">
         <svg class="lucide" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
         <span>Refresh Proxy</span>
@@ -3293,6 +3462,13 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
   <script>
     const PROFILE_ID = {pid_json};
 
+    function formatScamLine(rep) {{
+      if (!rep || !rep.scamalytics) return 'SCAMALYTICS: Unavailable';
+      const s = rep.scamalytics;
+      if (typeof s.score !== 'number') return 'SCAMALYTICS: Unavailable';
+      return 'SCAMALYTICS: ' + s.score + '/100 (' + (s.risk || 'CHECKED') + ')';
+    }}
+
     async function loadState() {{
       const res = await fetch('/api/ip-state?profileId=' + encodeURIComponent(PROFILE_ID));
       const data = await res.json();
@@ -3304,6 +3480,10 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
           document.getElementById('new-country').textContent = data.latestIp.countryName + ' (' + data.latestIp.countryCode + ')';
           document.getElementById('new-isp').textContent = data.latestIp.isp + ' / ' + data.latestIp.asn;
           document.getElementById('new-score').textContent = 'FRAUD SCORE: ' + data.latestIp.fraudScore + '/100';
+          document.getElementById('new-scam').textContent = formatScamLine(data.latestIp);
+          if (data.latestIp.ip) {{
+            document.getElementById('btn-open-scam').href = 'https://scamalytics.com/ip/' + encodeURIComponent(data.latestIp.ip);
+          }}
         }}
         return;
       }}
@@ -3314,12 +3494,16 @@ fn render_ip_changed_html(profile_id: &str, guardian_port: u16) -> String {
       document.getElementById('old-ip').textContent = o.ip;
       document.getElementById('old-country').textContent = o.countryName + ' (' + o.countryCode + ') — ' + (o.city || '');
       document.getElementById('old-isp').textContent = (o.isp || '—') + ' ' + (o.asn || '');
-      document.getElementById('old-score').textContent = 'FRAUD SCORE: ' + o.fraudScore + '/100';
+      document.getElementById('old-score').textContent = 'FRAUD SCORE: ' + o.fraudScore + '/100' + (typeof o.scamalyticsScore === 'number' ? ' · SCAM: ' + o.scamalyticsScore : '');
 
       document.getElementById('new-ip').textContent = n.ip;
       document.getElementById('new-country').textContent = n.countryName + ' (' + n.countryCode + ') — ' + (n.city || '');
       document.getElementById('new-isp').textContent = (n.isp || '—') + ' ' + (n.asn || '');
       document.getElementById('new-score').textContent = 'FRAUD SCORE: ' + n.fraudScore + '/100 (' + (n.riskLevel || '').toUpperCase() + ')';
+      document.getElementById('new-scam').textContent = formatScamLine(n);
+      if (n.ip) {{
+        document.getElementById('btn-open-scam').href = 'https://scamalytics.com/ip/' + encodeURIComponent(n.ip);
+      }}
 
       document.getElementById('factors-body').innerHTML = (n.factors || []).map((f) => `
         <div class="factor-row">
