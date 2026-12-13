@@ -448,22 +448,32 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
           data.fill(0);
           return;
         }}
-        const rand = makePrng(CFG.seed ^ (w * 73856093) ^ (h * 19349663));
-        const totalPixels = w * h;
-        const targetCount = Math.min(6, Math.max(1, Math.floor(totalPixels / 16)));
+        // Only apply +/-1 LSB noise to edge / anti-aliased pixels (never flat solid fills or empty rects)
+        // and use local pixel color hash so partial getImageData() slices stay 100% consistent.
         let modified = 0;
-        let attempts = 0;
-        while (modified < targetCount && attempts < 24) {{
-          attempts++;
-          const px = Math.floor(rand() * totalPixels);
-          const idx = px * 4;
-          const ch = Math.floor(rand() * 3);
-          const delta = rand() > 0.5 ? 1 : -1;
-          // Skip transparent/near-transparent pixels to avoid premultiplied-alpha mismatch traps
-          if (data[idx + 3] < 20) continue;
-          const cur = data[idx + ch];
-          data[idx + ch] = cur === 0 ? 1 : cur === 255 ? 254 : cur + delta;
-          modified++;
+        const limit = 8;
+        const seedMix = (CFG.seed >>> 0) || 1;
+        for (let y = 1; y < h - 1 && modified < limit; y++) {{
+          for (let x = 1; x < w - 1 && modified < limit; x++) {{
+            const idx = (y * w + x) * 4;
+            const a = data[idx + 3];
+            if (a < 24) continue;
+            const prevIdx = idx - 4;
+            const edgeScore =
+              Math.abs(data[idx] - data[prevIdx]) +
+              Math.abs(data[idx + 1] - data[prevIdx + 1]) +
+              Math.abs(data[idx + 2] - data[prevIdx + 2]);
+            const isSemiAlpha = a >= 24 && a <= 252;
+            if (!isSemiAlpha && edgeScore < 12) continue;
+
+            const hMix = ((seedMix ^ Math.imul(data[idx], 2654435761) ^ Math.imul(data[idx + 1], 2246822519) ^ Math.imul(data[idx + 2], 3266489917)) >>> 0);
+            if ((hMix & 7) !== 0) continue;
+            const ch = hMix % 3;
+            const delta = ((hMix >>> 3) & 1) === 0 ? 1 : -1;
+            const cur = data[idx + ch];
+            data[idx + ch] = cur === 0 ? 1 : cur === 255 ? 254 : cur + delta;
+            modified++;
+          }}
         }}
       }};
 
@@ -553,7 +563,7 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     }} catch (_) {{}}
   }}
 
-  // 4. WebGL Vendor & Renderer Spoofing
+  // 4. WebGL & WebGPU Vendor/Renderer Consistency
   if (CFG.webglNoise) {{
     const patchWebGL = (Proto) => {{
       if (!Proto || !Proto.prototype || !Proto.prototype.getParameter) return;
@@ -566,9 +576,40 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     }};
     patchWebGL(window.WebGLRenderingContext);
     patchWebGL(window.WebGL2RenderingContext);
+
+    try {{
+      if (navigator.gpu && typeof navigator.gpu.requestAdapter === 'function') {{
+        const lowerVen = String(CFG.webglVendor || '').toLowerCase();
+        const lowerRen = String(CFG.webglRenderer || '').toLowerCase();
+        const gpuVen = lowerVen.includes('nvidia') ? 'nvidia'
+          : lowerVen.includes('amd') ? 'amd'
+          : lowerVen.includes('apple') ? 'apple' : 'intel';
+        const gpuDesc = lowerRen.replace(/^angle \([^,]+,\s*/i, '').replace(/,?\s*d3d11\)$/i, '').replace(/\)$/i, '');
+        const gpuProto = Object.getPrototypeOf(navigator.gpu);
+        const origReqAdapter = gpuProto && gpuProto.requestAdapter;
+        if (typeof origReqAdapter === 'function') {{
+          gpuProto.requestAdapter = maskAsNative(async function requestAdapter() {{
+            const adapter = await origReqAdapter.apply(this, arguments);
+            if (!adapter) return adapter;
+            try {{
+              const origInfo = adapter.info;
+              const alignedInfo = Object.create(origInfo ? Object.getPrototypeOf(origInfo) : Object.prototype);
+              Object.defineProperties(alignedInfo, {{
+                vendor: {{ value: gpuVen, enumerable: true }},
+                architecture: {{ value: (origInfo && origInfo.architecture) || '', enumerable: true }},
+                device: {{ value: (origInfo && origInfo.device) || '', enumerable: true }},
+                description: {{ value: gpuDesc || CFG.webglRenderer, enumerable: true }},
+              }});
+              Object.defineProperty(adapter, 'info', {{ get: () => alignedInfo, configurable: true }});
+            }} catch (_) {{}}
+            return adapter;
+          }}, 'requestAdapter', origReqAdapter);
+        }}
+      }}
+    }} catch (_) {{}}
   }}
 
-  // 5. Deterministic AudioContext Noise
+  // 5. Deterministic AudioContext Noise (only perturb non-silent waveform samples)
   if (CFG.audioNoise) {{
     try {{
       const patchedBuffers = new WeakSet();
@@ -580,7 +621,11 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
           const rand = makePrng(CFG.seed ^ (arr.length * 2654435761));
           const step = Math.max(1, Math.floor(arr.length / 64));
           for (let i = 0; i < arr.length; i += step) {{
-            arr[i] += (rand() - 0.5) * 1e-7;
+            if (Math.abs(arr[i]) > 1e-4) {{
+              arr[i] += (rand() - 0.5) * 1e-7;
+            }} else {{
+              rand();
+            }}
           }}
         }}
         return arr;
@@ -615,7 +660,7 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     }} catch (_) {{}}
   }} else if (CFG.webrtcMode === 'scrub_local' && window.RTCPeerConnection) {{
     try {{
-      const OrigRTC = window.RTCPeerConnection;
+      const rtcProto = window.RTCPeerConnection.prototype;
       const isPrivateOrLocalCandidate = (candStr) => {{
         if (!candStr) return false;
         const lower = candStr.toLowerCase();
@@ -633,65 +678,84 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
           .join('\r\n');
       }};
 
-      const WrappedRTC = new Proxy(OrigRTC, {{
-        construct(Target, args, newTarget) {{
-          const pc = Reflect.construct(Target, args, newTarget);
-
-          const origAddListener = pc.addEventListener.bind(pc);
-          pc.addEventListener = maskAsNative(function addEventListener(type, listener, options) {{
-            if (type === 'icecandidate' && typeof listener === 'function') {{
-              const wrappedListener = function(ev) {{
+      // Patch strictly on RTCPeerConnection.prototype so instances keep clean zero own-properties & true .constructor
+      const listenerMap = new WeakMap();
+      const origAddListener = rtcProto.addEventListener;
+      const origRemoveListener = rtcProto.removeEventListener;
+      if (typeof origAddListener === 'function') {{
+        rtcProto.addEventListener = maskAsNative(function addEventListener(type, listener, options) {{
+          if (type === 'icecandidate' && typeof listener === 'function') {{
+            let wrappedListener = listenerMap.get(listener);
+            if (!wrappedListener) {{
+              wrappedListener = function(ev) {{
                 if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) {{
                   return;
                 }}
                 return listener.call(this, ev);
               }};
-              return origAddListener(type, wrappedListener, options);
+              listenerMap.set(listener, wrappedListener);
             }}
-            return origAddListener(type, listener, options);
-          }}, 'addEventListener', pc.addEventListener);
+            return origAddListener.call(this, type, wrappedListener, options);
+          }}
+          return origAddListener.call(this, type, listener, options);
+        }}, 'addEventListener', origAddListener);
+      }}
+      if (typeof origRemoveListener === 'function') {{
+        rtcProto.removeEventListener = maskAsNative(function removeEventListener(type, listener, options) {{
+          const wrapped = (type === 'icecandidate' && typeof listener === 'function')
+            ? (listenerMap.get(listener) || listener)
+            : listener;
+          return origRemoveListener.call(this, type, wrapped, options);
+        }}, 'removeEventListener', origRemoveListener);
+      }}
 
-          const iceDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'onicecandidate');
-          let userOnIce = null;
-          Object.defineProperty(pc, 'onicecandidate', {{
-            get: () => userOnIce,
-            set: (fn) => {{
-              userOnIce = fn;
-              if (iceDesc && typeof iceDesc.set === 'function') {{
-                iceDesc.set.call(pc, (ev) => {{
-                  if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) return;
-                  if (typeof userOnIce === 'function') userOnIce.call(pc, ev);
-                }});
-              }}
-            }},
+      const iceDesc = Object.getOwnPropertyDescriptor(rtcProto, 'onicecandidate');
+      if (iceDesc && typeof iceDesc.set === 'function') {{
+        const userIceHandlers = new WeakMap();
+        const origIceGet = iceDesc.get;
+        const origIceSet = iceDesc.set;
+        Object.defineProperty(rtcProto, 'onicecandidate', {{
+          get: maskAsNative(function onicecandidate() {{
+            return userIceHandlers.has(this) ? userIceHandlers.get(this) : (origIceGet ? origIceGet.call(this) : null);
+          }}, 'get onicecandidate', origIceGet),
+          set: maskAsNative(function onicecandidate(fn) {{
+            userIceHandlers.set(this, fn);
+            if (typeof fn !== 'function') {{
+              return origIceSet.call(this, fn);
+            }}
+            return origIceSet.call(this, function(ev) {{
+              if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) return;
+              return fn.call(this, ev);
+            }});
+          }}, 'set onicecandidate', origIceSet),
+          enumerable: iceDesc.enumerable,
+          configurable: true
+        }});
+      }}
+
+      for (const sdpProp of ['localDescription', 'currentLocalDescription', 'pendingLocalDescription']) {{
+        const descProp = Object.getOwnPropertyDescriptor(rtcProto, sdpProp);
+        if (descProp && typeof descProp.get === 'function') {{
+          const origGetter = descProp.get;
+          Object.defineProperty(rtcProto, sdpProp, {{
+            get: maskAsNative(function() {{
+              const d = origGetter.call(this);
+              return d && d.sdp ? {{ type: d.type, sdp: scrubSdp(d.sdp) }} : d;
+            }}, `get ${{sdpProp}}`, origGetter),
+            enumerable: descProp.enumerable,
             configurable: true
           }});
-
-          const origLocalDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'localDescription');
-          if (origLocalDesc && typeof origLocalDesc.get === 'function') {{
-            Object.defineProperty(pc, 'localDescription', {{
-              get: () => {{
-                const desc = origLocalDesc.get.call(pc);
-                return desc && desc.sdp ? {{ type: desc.type, sdp: scrubSdp(desc.sdp) }} : desc;
-              }},
-              configurable: true
-            }});
-          }}
-
-          const origCreateOffer = pc.createOffer.bind(pc);
-          pc.createOffer = maskAsNative(async function createOffer() {{
-            const offer = await origCreateOffer.apply(this, arguments);
-            return offer && offer.sdp ? {{ type: offer.type, sdp: scrubSdp(offer.sdp) }} : offer;
-          }}, 'createOffer', pc.createOffer);
-
-          return pc;
         }}
-      }});
-      nativeFnMap.set(WrappedRTC, 'function RTCPeerConnection() {{ [native code] }}');
+      }}
 
-      window.RTCPeerConnection = WrappedRTC;
-      if ('webkitRTCPeerConnection' in window) {{
-        window.webkitRTCPeerConnection = WrappedRTC;
+      for (const method of ['createOffer', 'createAnswer']) {{
+        const origMethod = rtcProto[method];
+        if (typeof origMethod === 'function') {{
+          rtcProto[method] = maskAsNative(async function() {{
+            const sdpObj = await origMethod.apply(this, arguments);
+            return sdpObj && sdpObj.sdp ? {{ type: sdpObj.type, sdp: scrubSdp(sdpObj.sdp) }} : sdpObj;
+          }}, method, origMethod);
+        }}
       }}
     }} catch (_) {{}}
   }}

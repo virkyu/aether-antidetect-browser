@@ -335,6 +335,9 @@ pub fn build_cli_arguments(
 ) -> Vec<String> {
     let lang_tag = primary_locale(&fp.language);
 
+    let win_w = fp.screen_width.saturating_sub(48).max(800);
+    let win_h = fp.screen_height.saturating_sub(80).max(600);
+
     let mut args = vec![
         format!("--user-data-dir={}", user_data_dir.to_string_lossy()),
         format!("--remote-debugging-port={}", port),
@@ -342,8 +345,8 @@ pub fn build_cli_arguments(
         "--no-default-browser-check".to_string(),
         "--disable-blink-features=AutomationControlled".to_string(),
         format!("--user-agent={}", fp.user_agent),
-        format!("--window-size={},{}", fp.screen_width, fp.screen_height),
-        "--window-position=60,60".to_string(),
+        format!("--window-size={},{}", win_w, win_h),
+        "--window-position=16,16".to_string(),
         format!("--time-zone-for-testing={}", fp.timezone),
         format!("--lang={}", lang_tag),
         "--disable-infobars".to_string(),
@@ -378,7 +381,7 @@ pub fn build_cli_arguments(
         "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BraveRewards,DnsOverHttps,PreloadMediaEngagementData,BraveNews,BraveVPN,BraveWallet".to_string(),
     ];
 
-    if fp.device_pixel_ratio > 0.0 {
+    if (fp.device_pixel_ratio - 1.0).abs() > 0.01 && fp.device_pixel_ratio > 0.0 {
         args.push(format!("--force-device-scale-factor={}", fp.device_pixel_ratio));
     }
 

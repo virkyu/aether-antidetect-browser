@@ -875,6 +875,35 @@ pub fn align_fingerprint_to_proxy_geo(fp: &mut FingerprintConfig, geo: &ProxyGeo
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct GeoJsResp {
+    ip: Option<String>,
+    country_code: Option<String>,
+    country: Option<String>,
+    region: Option<String>,
+    city: Option<String>,
+    timezone: Option<String>,
+    #[serde(default)]
+    latitude: Option<String>,
+    #[serde(default)]
+    longitude: Option<String>,
+    asn: Option<i64>,
+    organization_name: Option<String>,
+    organization: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IpInfoResp {
+    ip: Option<String>,
+    city: Option<String>,
+    region: Option<String>,
+    country: Option<String>,
+    loc: Option<String>,
+    org: Option<String>,
+    timezone: Option<String>,
+    hostname: Option<String>,
+}
+
 async fn query_geo_with_client(client: &reqwest::Client) -> Option<ProxyGeoContext> {
     if let Ok(resp) = client
         .get("http://ip-api.com/json/?fields=status,countryCode,timezone,lat,lon")
@@ -888,6 +917,40 @@ async fn query_geo_with_client(client: &reqwest::Client) -> Option<ProxyGeoConte
                     timezone: data.timezone.unwrap_or_default(),
                     latitude: data.lat,
                     longitude: data.lon,
+                });
+            }
+        }
+    }
+
+    if let Ok(resp) = client.get("https://get.geojs.io/v1/ip/geo.json").send().await {
+        if let Ok(data) = resp.json::<GeoJsResp>().await {
+            if let Some(cc) = data.country_code.filter(|c| !c.trim().is_empty()) {
+                return Some(ProxyGeoContext {
+                    country_code: cc,
+                    timezone: data.timezone.unwrap_or_default(),
+                    latitude: data.latitude.and_then(|s| s.parse::<f64>().ok()),
+                    longitude: data.longitude.and_then(|s| s.parse::<f64>().ok()),
+                });
+            }
+        }
+    }
+
+    if let Ok(resp) = client.get("https://ipinfo.io/json").send().await {
+        if let Ok(data) = resp.json::<IpInfoResp>().await {
+            if let Some(cc) = data.country.filter(|c| !c.trim().is_empty()) {
+                let mut coords = data
+                    .loc
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(',')
+                    .filter_map(|p| p.trim().parse::<f64>().ok());
+                let lat = coords.next();
+                let lon = coords.next();
+                return Some(ProxyGeoContext {
+                    country_code: cc,
+                    timezone: data.timezone.unwrap_or_default(),
+                    latitude: lat,
+                    longitude: lon,
                 });
             }
         }
@@ -910,8 +973,8 @@ async fn query_geo_with_client(client: &reqwest::Client) -> Option<ProxyGeoConte
 }
 
 pub async fn resolve_proxy_geo_fast(upstream: &UpstreamProxyConfig) -> Option<ProxyGeoContext> {
-    let client = build_reqwest_client_for_upstream(Some(upstream), 3).ok()?;
-    tokio::time::timeout(Duration::from_secs(3), query_geo_with_client(&client))
+    let client = build_reqwest_client_for_upstream(Some(upstream), 5).ok()?;
+    tokio::time::timeout(Duration::from_secs(5), query_geo_with_client(&client))
         .await
         .ok()
         .flatten()
@@ -929,11 +992,11 @@ pub async fn resolve_https_proxy_geo_fast(
     }
     let client = reqwest::Client::builder()
         .proxy(proxy)
-        .timeout(Duration::from_secs(3))
-        .user_agent("Aether-Guardian/1.0.11")
+        .timeout(Duration::from_secs(5))
+        .user_agent("Aether-Guardian/1.0.12")
         .build()
         .ok()?;
-    tokio::time::timeout(Duration::from_secs(3), query_geo_with_client(&client))
+    tokio::time::timeout(Duration::from_secs(5), query_geo_with_client(&client))
         .await
         .ok()
         .flatten()
@@ -1423,6 +1486,76 @@ async fn finalize_with_scamalytics(report: &mut IpCheckReport) {
     report.scamalytics = Some(scam);
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn finalize_ip_report(
+    ip: String,
+    country_code: String,
+    country_name: String,
+    region: String,
+    city: String,
+    timezone: String,
+    isp: String,
+    org: String,
+    asn: String,
+    reverse_dns: String,
+    is_proxy: bool,
+    is_hosting: bool,
+    is_mobile: bool,
+    proxy_used: bool,
+    proxy_id: Option<String>,
+    proxy_title: String,
+    has_rotation_url: bool,
+    settings: &GuardianSettings,
+    fp: &FingerprintConfig,
+) -> IpCheckReport {
+    let (score, risk_level, country_ok, tz_ok, factors) = compute_fraud_analytics(
+        &country_code,
+        &timezone,
+        &isp,
+        &org,
+        &asn,
+        is_proxy,
+        is_hosting,
+        is_mobile,
+        proxy_used,
+        &settings.expected_country,
+        &fp.timezone,
+    );
+
+    let mut report = IpCheckReport {
+        ip,
+        country_code,
+        country_name,
+        region,
+        city,
+        timezone,
+        isp,
+        org,
+        asn,
+        reverse_dns,
+        is_proxy,
+        is_hosting,
+        is_mobile,
+        fraud_score: score,
+        risk_level,
+        scamalytics_score: None,
+        scamalytics: None,
+        expected_country: settings.expected_country.clone(),
+        country_matches_expected: country_ok,
+        profile_timezone: fp.timezone.clone(),
+        timezone_matches_profile: tz_ok,
+        proxy_used,
+        proxy_id,
+        proxy_title,
+        has_rotation_url,
+        checked_at: Utc::now().to_rfc3339(),
+        factors,
+        error: None,
+    };
+    finalize_with_scamalytics(&mut report).await;
+    report
+}
+
 async fn inspect_ip_and_fraud(
     upstream: Option<&UpstreamProxyConfig>,
     proxy_meta: Option<&GuardianProxyMeta>,
@@ -1461,126 +1594,133 @@ async fn inspect_ip_and_fraud(
     {
         if let Ok(data) = resp.json::<IpApiResp>().await {
             if data.status == "success" {
-                let cc = data.country_code.unwrap_or_else(|| "??".to_string());
-                let tz = data.timezone.unwrap_or_default();
-                let isp = data.isp.unwrap_or_default();
-                let org = data.org.unwrap_or_default();
-                let asn = data.as_field.unwrap_or_default();
-                let is_proxy = data.proxy.unwrap_or(false);
-                let is_hosting = data.hosting.unwrap_or(false);
-                let is_mobile = data.mobile.unwrap_or(false);
-
-                let (score, risk_level, country_ok, tz_ok, factors) = compute_fraud_analytics(
-                    &cc,
-                    &tz,
-                    &isp,
-                    &org,
-                    &asn,
-                    is_proxy,
-                    is_hosting,
-                    is_mobile,
-                    proxy_used,
-                    &settings.expected_country,
-                    &fp.timezone,
-                );
-
-                let mut report = IpCheckReport {
-                    ip: data.query.unwrap_or_else(|| "Unknown".to_string()),
-                    country_code: cc,
-                    country_name: data.country.unwrap_or_else(|| "Unknown".to_string()),
-                    region: data.region_name.unwrap_or_default(),
-                    city: data.city.unwrap_or_default(),
-                    timezone: tz,
-                    isp,
-                    org,
-                    asn,
-                    reverse_dns: data.reverse.unwrap_or_default(),
-                    is_proxy,
-                    is_hosting,
-                    is_mobile,
-                    fraud_score: score,
-                    risk_level,
-                    scamalytics_score: None,
-                    scamalytics: None,
-                    expected_country: settings.expected_country.clone(),
-                    country_matches_expected: country_ok,
-                    profile_timezone: fp.timezone.clone(),
-                    timezone_matches_profile: tz_ok,
+                return finalize_ip_report(
+                    data.query.unwrap_or_else(|| "Unknown".to_string()),
+                    data.country_code.unwrap_or_else(|| "??".to_string()),
+                    data.country.unwrap_or_else(|| "Unknown".to_string()),
+                    data.region_name.unwrap_or_default(),
+                    data.city.unwrap_or_default(),
+                    data.timezone.unwrap_or_default(),
+                    data.isp.unwrap_or_default(),
+                    data.org.unwrap_or_default(),
+                    data.as_field.unwrap_or_default(),
+                    data.reverse.unwrap_or_default(),
+                    data.proxy.unwrap_or(false),
+                    data.hosting.unwrap_or(false),
+                    data.mobile.unwrap_or(false),
                     proxy_used,
                     proxy_id,
                     proxy_title,
                     has_rotation_url,
-                    checked_at: Utc::now().to_rfc3339(),
-                    factors,
-                    error: None,
-                };
-                finalize_with_scamalytics(&mut report).await;
-                return report;
+                    settings,
+                    fp,
+                )
+                .await;
             }
         }
     }
 
-    // Secondary fallback: ipwho.is
-    if let Ok(resp) = client.get("https://ipwho.is/").send().await {
-        if let Ok(data) = resp.json::<IpWhoIsResp>().await {
-            if data.success.unwrap_or(false) {
-                let cc = data.country_code.unwrap_or_else(|| "??".to_string());
-                let tz = data.timezone.and_then(|t| t.id).unwrap_or_default();
-                let conn = data.connection;
-                let isp = conn.as_ref().and_then(|c| c.isp.clone()).unwrap_or_default();
-                let org = conn.as_ref().and_then(|c| c.org.clone()).unwrap_or_default();
-                let asn = conn
-                    .as_ref()
-                    .and_then(|c| c.asn)
-                    .map(|a| format!("AS{}", a))
-                    .unwrap_or_default();
-
-                let (score, risk_level, country_ok, tz_ok, factors) = compute_fraud_analytics(
-                    &cc,
-                    &tz,
-                    &isp,
-                    &org,
-                    &asn,
-                    false,
-                    false,
-                    false,
-                    proxy_used,
-                    &settings.expected_country,
-                    &fp.timezone,
-                );
-
-                let mut report = IpCheckReport {
-                    ip: data.ip.unwrap_or_else(|| "Unknown".to_string()),
-                    country_code: cc,
-                    country_name: data.country.unwrap_or_else(|| "Unknown".to_string()),
-                    region: data.region.unwrap_or_default(),
-                    city: data.city.unwrap_or_default(),
-                    timezone: tz,
+    // Secondary fallback: geojs.io (high rate limit CDN fallback for shared proxies)
+    if let Ok(resp) = client.get("https://get.geojs.io/v1/ip/geo.json").send().await {
+        if let Ok(data) = resp.json::<GeoJsResp>().await {
+            if let Some(ip_str) = data.ip.filter(|s| !s.trim().is_empty()) {
+                let org = data.organization_name.clone().unwrap_or_default();
+                let isp = data.organization.clone().unwrap_or_else(|| org.clone());
+                let asn = data.asn.map(|a| format!("AS{}", a)).unwrap_or_default();
+                return finalize_ip_report(
+                    ip_str,
+                    data.country_code.unwrap_or_else(|| "??".to_string()),
+                    data.country.unwrap_or_else(|| "Unknown".to_string()),
+                    data.region.unwrap_or_default(),
+                    data.city.unwrap_or_default(),
+                    data.timezone.unwrap_or_default(),
                     isp,
                     org,
                     asn,
-                    reverse_dns: String::new(),
-                    is_proxy: false,
-                    is_hosting: false,
-                    is_mobile: false,
-                    fraud_score: score,
-                    risk_level,
-                    scamalytics_score: None,
-                    scamalytics: None,
-                    expected_country: settings.expected_country.clone(),
-                    country_matches_expected: country_ok,
-                    profile_timezone: fp.timezone.clone(),
-                    timezone_matches_profile: tz_ok,
+                    String::new(),
+                    false,
+                    false,
+                    false,
                     proxy_used,
                     proxy_id,
                     proxy_title,
                     has_rotation_url,
-                    checked_at: Utc::now().to_rfc3339(),
-                    factors,
-                    error: None,
-                };
-                finalize_with_scamalytics(&mut report).await;
-                return report;
+                    settings,
+                    fp,
+                )
+                .await;
+            }
+        }
+    }
+
+    // Tertiary fallback: ipinfo.io
+    if let Ok(resp) = client.get("https://ipinfo.io/json").send().await {
+        if let Ok(data) = resp.json::<IpInfoResp>().await {
+            if let Some(ip_str) = data.ip.filter(|s| !s.trim().is_empty()) {
+                let cc = data.country.unwrap_or_else(|| "??".to_string());
+                let org_raw = data.org.unwrap_or_default();
+                let asn = org_raw
+                    .split_whitespace()
+                    .next()
+                    .filter(|s| s.starts_with("AS"))
+                    .unwrap_or("")
+                    .to_string();
+                return finalize_ip_report(
+                    ip_str,
+                    cc.clone(),
+                    cc,
+                    data.region.unwrap_or_default(),
+                    data.city.unwrap_or_default(),
+                    data.timezone.unwrap_or_default(),
+                    org_raw.clone(),
+                    org_raw,
+                    asn,
+                    data.hostname.unwrap_or_default(),
+                    false,
+                    false,
+                    false,
+                    proxy_used,
+                    proxy_id,
+                    proxy_title,
+                    has_rotation_url,
+                    settings,
+                    fp,
+                )
+                .await;
+            }
+        }
+    }
+
+    // Quaternary fallback: ipwho.is
+    if let Ok(resp) = client.get("https://ipwho.is/").send().await {
+        if let Ok(data) = resp.json::<IpWhoIsResp>().await {
+            if data.success.unwrap_or(false) {
+                let conn = data.connection;
+                return finalize_ip_report(
+                    data.ip.unwrap_or_else(|| "Unknown".to_string()),
+                    data.country_code.unwrap_or_else(|| "??".to_string()),
+                    data.country.unwrap_or_else(|| "Unknown".to_string()),
+                    data.region.unwrap_or_default(),
+                    data.city.unwrap_or_default(),
+                    data.timezone.and_then(|t| t.id).unwrap_or_default(),
+                    conn.as_ref().and_then(|c| c.isp.clone()).unwrap_or_default(),
+                    conn.as_ref().and_then(|c| c.org.clone()).unwrap_or_default(),
+                    conn.as_ref()
+                        .and_then(|c| c.asn)
+                        .map(|a| format!("AS{}", a))
+                        .unwrap_or_default(),
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                    proxy_used,
+                    proxy_id,
+                    proxy_title,
+                    has_rotation_url,
+                    settings,
+                    fp,
+                )
+                .await;
             }
         }
     }

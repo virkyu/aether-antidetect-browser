@@ -502,4 +502,48 @@ mod tests {
         assert!(!rebuilt.contains("Proxy-Connection"));
         assert!(rebuilt.contains("Connection: close\r\n"));
     }
+
+    #[test]
+    fn test_webrtc_prototype_and_webgpu_canvas_stealth() {
+        let mut fp = FingerprintConfig::default();
+        fp.webgl_noise = true;
+        let js = generate_spoof_js("cf-stealth-test", &fp, true);
+
+        // Prototype-level WebRTC scrubbing preserves instance property cleanliness & constructor parity
+        assert!(js.contains("const rtcProto = window.RTCPeerConnection.prototype;"));
+        assert!(!js.contains("window.RTCPeerConnection = WrappedRTC"));
+        // WebGPU aligns vendor/description with spoofed WebGL GPU
+        assert!(js.contains("navigator.gpu"));
+        // Edge/alpha-safe Canvas noise skips uniform fills & silent Audio buffers
+        assert!(js.contains("isSemiAlpha"));
+        assert!(js.contains("Math.abs(arr[i]) > 1e-4"));
+    }
+
+    #[test]
+    fn test_window_geometry_fits_inside_screen_bounds() {
+        let fp = FingerprintConfig::default();
+        let args = build_cli_arguments(
+            &PathBuf::from("C:\\tmp\\prof"),
+            9444,
+            &fp,
+            None,
+            &[],
+            None,
+        );
+        let size_arg = args.iter().find(|a| a.starts_with("--window-size=")).unwrap();
+        let pos_arg = args.iter().find(|a| a.starts_with("--window-position=")).unwrap();
+        let coords: Vec<u32> = size_arg
+            .trim_start_matches("--window-size=")
+            .split(',')
+            .map(|n| n.parse::<u32>().unwrap())
+            .collect();
+        let pos: Vec<u32> = pos_arg
+            .trim_start_matches("--window-position=")
+            .split(',')
+            .map(|n| n.parse::<u32>().unwrap())
+            .collect();
+        assert!(pos[0] + coords[0] <= fp.screen_width);
+        assert!(pos[1] + coords[1] <= fp.screen_height - 40);
+        assert!(!args.iter().any(|a| a.starts_with("--force-device-scale-factor=")));
+    }
 }
