@@ -35,7 +35,68 @@ impl ProfileService {
     // PROFILES
     // ==========================================
 
+    pub async fn cleanup_stale_running_profiles(&self) {
+        let now = Utc::now().to_rfc3339();
+        let _ = sqlx::query(
+            "UPDATE profiles SET status = 'idle', pid = NULL, debugging_port = NULL, updated_at = ? WHERE status IN ('running', 'stopping')",
+        )
+        .bind(&now)
+        .execute(&self.pool)
+        .await;
+    }
+
+    pub async fn sync_exited_profiles(&self) -> Result<Vec<Profile>, String> {
+        let reaped = self.process_mgr.reap_exited_sessions().await;
+        if reaped.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let mut reaped_ids = Vec::with_capacity(reaped.len());
+        for (id, runtime_sec) in reaped {
+            let _ = sqlx::query(
+                "UPDATE profiles SET status = 'idle', pid = NULL, debugging_port = NULL, total_runtime_sec = total_runtime_sec + ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(runtime_sec as i64)
+            .bind(&now)
+            .bind(&id)
+            .execute(&self.pool)
+            .await;
+
+            let name: Option<String> = sqlx::query("SELECT name FROM profiles WHERE id = ?")
+                .bind(&id)
+                .fetch_optional(&self.pool)
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.get("name"));
+
+            self.log_event(
+                "Profile Closed",
+                "profile",
+                Some(&id),
+                name.as_deref().or(Some(&id)),
+                Some(format!("Browser window closed · {}s", runtime_sec)),
+                "success",
+            )
+            .await;
+
+            reaped_ids.push(id);
+        }
+
+        let all = self.load_profiles_raw().await?;
+        Ok(all
+            .into_iter()
+            .filter(|p| reaped_ids.contains(&p.id))
+            .collect())
+    }
+
     pub async fn get_profiles(&self) -> Result<Vec<Profile>, String> {
+        let _ = self.sync_exited_profiles().await;
+        self.load_profiles_raw().await
+    }
+
+    async fn load_profiles_raw(&self) -> Result<Vec<Profile>, String> {
         let rows = sqlx::query(
             r#"
             SELECT id, name, group_id, group_name, tags, status, fingerprint,
@@ -77,16 +138,23 @@ impl ProfileService {
             let created_at: String = row.get("created_at");
             let updated_at: String = row.get("updated_at");
 
-            // Check actual process supervisor state
+            // Check actual process supervisor state and self-heal stale DB rows
             if self.process_mgr.is_running(&id).await {
                 status = ProfileStatus::Running;
                 if let Some((active_pid, active_port, _)) = self.process_mgr.get_session_info(&id).await {
                     pid = Some(active_pid);
                     debugging_port = Some(active_port);
                 }
-            } else if status == ProfileStatus::Running {
-                // Was marked running but process is gone
+            } else if status == ProfileStatus::Running || status == ProfileStatus::Stopping {
                 status = ProfileStatus::Idle;
+                pid = None;
+                debugging_port = None;
+                let _ = sqlx::query(
+                    "UPDATE profiles SET status = 'idle', pid = NULL, debugging_port = NULL WHERE id = ?",
+                )
+                .bind(&id)
+                .execute(&self.pool)
+                .await;
             }
 
             profiles.push(Profile {

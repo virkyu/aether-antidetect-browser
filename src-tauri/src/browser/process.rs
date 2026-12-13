@@ -37,6 +37,39 @@ pub struct ActiveSession {
     pub profile_dir: PathBuf,
     pub proxy_bridge: Option<ProxyBridgeHandle>,
     pub cdp_supervisor: CdpSupervisorHandle,
+    pub disconnected_since: Option<Instant>,
+}
+
+async fn teardown_session(
+    guardian: Option<&Arc<GuardianService>>,
+    profile_id: &str,
+    mut session: ActiveSession,
+    snapshot_cookies: bool,
+    kill_child: bool,
+) -> u64 {
+    let duration = session.started_at.elapsed().as_secs();
+
+    if snapshot_cookies {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(1200), async {
+            if let Ok(cookies) = session.cdp_supervisor.cmd_sender.get_cookies().await {
+                let _ = save_cookie_snapshot(&session.profile_dir, &cookies).await;
+            }
+        })
+        .await;
+    }
+
+    session.cdp_supervisor.stop();
+    if let Some(ref mut bridge) = session.proxy_bridge {
+        bridge.stop();
+    }
+    if let Some(g) = guardian {
+        g.unregister_session(profile_id).await;
+    }
+    if kill_child {
+        let _ = session.child.kill().await;
+    }
+    let _ = tokio::fs::remove_file(session.profile_dir.join(".lock")).await;
+    duration
 }
 
 #[derive(Clone)]
@@ -71,23 +104,29 @@ impl ProcessManager {
         fp: &FingerprintConfig,
         proxy_mode: LaunchProxyMode<'_>,
     ) -> Result<(u32, u16), String> {
-        let mut sessions = self.sessions.lock().await;
-
-        // Clean up exited dead session if user closed browser window manually
-        if let Some(existing) = sessions.get_mut(profile_id) {
-            if let Ok(Some(_status)) = existing.child.try_wait() {
-                if let Some(mut dead) = sessions.remove(profile_id) {
-                    if let Some(ref mut bridge) = dead.proxy_bridge {
-                        bridge.stop();
-                    }
-                    dead.cdp_supervisor.stop();
-                    if let Some(ref g) = self.guardian {
-                        g.unregister_session(profile_id).await;
-                    }
+        // Reap if previous browser session already closed before relaunching
+        let existing_dead = {
+            let mut sessions = self.sessions.lock().await;
+            if let Some(existing) = sessions.get_mut(profile_id) {
+                let exited = existing.child.try_wait().is_ok_and(|s| s.is_some())
+                    || (existing.cdp_supervisor.is_disconnected()
+                        && existing.started_at.elapsed() >= std::time::Duration::from_secs(4));
+                if exited {
+                    sessions.remove(profile_id)
+                } else {
+                    return Err("Profile is already running".to_string());
                 }
             } else {
-                return Err("Profile is already running".to_string());
+                None
             }
+        };
+        if let Some(dead) = existing_dead {
+            teardown_session(self.guardian.as_ref(), profile_id, dead, false, true).await;
+        }
+
+        let mut sessions = self.sessions.lock().await;
+        if sessions.contains_key(profile_id) {
+            return Err("Profile is already running".to_string());
         }
 
         let exe_path = detect_chromium_executable(Some(&fp.browser_type))
@@ -192,6 +231,7 @@ impl ProcessManager {
             "wallet": { "enabled": false }
         });
         prefs_data["safebrowsing"] = serde_json::json!({ "enabled": false });
+        prefs_data["background_mode"] = serde_json::json!({ "enabled": false });
 
         // Force Aether Guardian Startup Page on every browser launch (even for existing profiles)
         if let Some(ref su) = start_url_string {
@@ -320,6 +360,7 @@ impl ProcessManager {
             profile_dir,
             proxy_bridge: bridge_handle,
             cdp_supervisor,
+            disconnected_since: None,
         };
 
         sessions.insert(profile_id.to_string(), session);
@@ -333,30 +374,9 @@ impl ProcessManager {
             sessions.remove(profile_id)
         };
 
-        if let Some(mut session) = removed {
-            let duration = session.started_at.elapsed().as_secs();
-
-            // Best-effort snapshot of live decrypted cookies before tearing down Chromium
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(1200), async {
-                if let Ok(cookies) = session.cdp_supervisor.cmd_sender.get_cookies().await {
-                    let _ = save_cookie_snapshot(&session.profile_dir, &cookies).await;
-                }
-            })
-            .await;
-
-            session.cdp_supervisor.stop();
-            if let Some(ref mut bridge) = session.proxy_bridge {
-                bridge.stop();
-            }
-            if let Some(ref g) = self.guardian {
-                g.unregister_session(profile_id).await;
-            }
-
-            let _ = session.child.kill().await;
-
-            let lock_file = session.profile_dir.join(".lock");
-            let _ = tokio::fs::remove_file(&lock_file).await;
-
+        if let Some(session) = removed {
+            let duration =
+                teardown_session(self.guardian.as_ref(), profile_id, session, true, true).await;
             Ok(duration)
         } else {
             Err("Profile is not actively running".to_string())
@@ -373,23 +393,79 @@ impl ProcessManager {
             .map(|s| s.cdp_supervisor.cmd_sender.clone())
     }
 
-    pub async fn is_running(&self, profile_id: &str) -> bool {
-        let mut sessions = self.sessions.lock().await;
-        if let Some(session) = sessions.get_mut(profile_id) {
-            if let Ok(Some(_)) = session.child.try_wait() {
-                if let Some(mut dead) = sessions.remove(profile_id) {
-                    dead.cdp_supervisor.stop();
-                    if let Some(ref mut bridge) = dead.proxy_bridge {
-                        bridge.stop();
-                    }
-                    if let Some(ref g) = self.guardian {
-                        g.unregister_session(profile_id).await;
-                    }
-                    let _ = std::fs::remove_file(dead.profile_dir.join(".lock"));
+    pub async fn has_active_sessions(&self) -> bool {
+        !self.sessions.lock().await.is_empty()
+    }
+
+    /// Reaps any browser profiles whose process exited or whose CDP window session closed cleanly.
+    /// Returns `(profile_id, runtime_secs)` for each exited session.
+    pub async fn reap_exited_sessions(&self) -> Vec<(String, u64)> {
+        let mut to_reap: Vec<(String, ActiveSession, bool)> = Vec::new();
+        {
+            let mut sessions = self.sessions.lock().await;
+            let mut dead_keys: Vec<(String, bool)> = Vec::new();
+
+            for (pid, sess) in sessions.iter_mut() {
+                if sess.child.try_wait().is_ok_and(|s| s.is_some()) {
+                    dead_keys.push((pid.clone(), false));
+                    continue;
                 }
+
+                // Fallback: if Chromium disconnected its browser-level CDP server (e.g. last window closed
+                // via X, or Browser.close sent after all page targets closed) and stays idle >1.2s, reap it.
+                if sess.cdp_supervisor.is_disconnected()
+                    && sess.started_at.elapsed() >= std::time::Duration::from_secs(4)
+                {
+                    let marked_at = sess.disconnected_since.get_or_insert_with(Instant::now);
+                    if marked_at.elapsed() >= std::time::Duration::from_millis(1200) {
+                        dead_keys.push((pid.clone(), true));
+                    }
+                } else {
+                    sess.disconnected_since = None;
+                }
+            }
+
+            for (pid, force_kill) in dead_keys {
+                if let Some(sess) = sessions.remove(&pid) {
+                    to_reap.push((pid, sess, force_kill));
+                }
+            }
+        }
+
+        let mut results = Vec::with_capacity(to_reap.len());
+        for (pid, sess, force_kill) in to_reap {
+            let duration =
+                teardown_session(self.guardian.as_ref(), &pid, sess, false, force_kill).await;
+            results.push((pid, duration));
+        }
+        results
+    }
+
+    pub async fn is_running(&self, profile_id: &str) -> bool {
+        let dead_opt = {
+            let mut sessions = self.sessions.lock().await;
+            if let Some(session) = sessions.get_mut(profile_id) {
+                let exited = session.child.try_wait().is_ok_and(|s| s.is_some());
+                let cdp_dead = session.cdp_supervisor.is_disconnected()
+                    && session.started_at.elapsed() >= std::time::Duration::from_secs(4)
+                    && session
+                        .disconnected_since
+                        .get_or_insert_with(Instant::now)
+                        .elapsed()
+                        >= std::time::Duration::from_millis(1200);
+
+                if exited || cdp_dead {
+                    sessions.remove(profile_id).map(|s| (s, cdp_dead && !exited))
+                } else {
+                    return true;
+                }
+            } else {
                 return false;
             }
-            return true;
+        };
+
+        if let Some((dead, force_kill)) = dead_opt {
+            teardown_session(self.guardian.as_ref(), profile_id, dead, false, force_kill).await;
         }
         false
     }

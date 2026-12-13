@@ -31,6 +31,7 @@ mod tests {
         assert!(args.iter().any(|a| a.starts_with("--user-data-dir=")));
         assert!(args.iter().any(|a| a == "--remote-debugging-port=9333"));
         assert!(args.iter().any(|a| a == "--disable-blink-features=AutomationControlled"));
+        assert!(args.iter().any(|a| a == "--disable-background-mode"));
         assert!(args.iter().any(|a| a == "--lang=pl-PL"));
         assert!(args.iter().any(|a| a == "--disable-background-networking"));
         assert!(args.iter().any(|a| a.starts_with("--host-resolver-rules=MAP * ~NOTFOUND")));
@@ -315,5 +316,93 @@ mod tests {
         clear_activity_logs_db(&pool).await.unwrap();
         let after = load_activity_logs(&pool, 50).await.unwrap();
         assert!(after.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_stale_running_profile_self_heals_when_browser_closed() {
+        use crate::browser::ProcessManager;
+        use crate::models::{CreateProfileInput, ProfileStatus};
+        use crate::services::ProfileService;
+        use sqlx::SqlitePool;
+
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("Failed to open in-memory SQLite");
+
+        sqlx::query(
+            r#"
+            CREATE TABLE profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                group_id TEXT,
+                group_name TEXT,
+                tags TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'idle',
+                fingerprint TEXT NOT NULL,
+                proxy_id TEXT,
+                proxy_summary TEXT,
+                notes TEXT,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                pid INTEGER,
+                debugging_port INTEGER,
+                last_launched_at TEXT,
+                total_runtime_sec INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE activity_logs (
+                id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                action TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT,
+                entity_name TEXT,
+                details TEXT,
+                status TEXT NOT NULL
+            );
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let svc = ProfileService::new(pool.clone(), ProcessManager::new(None));
+        let created = svc
+            .create_profile(CreateProfileInput {
+                name: "Close Test".to_string(),
+                group_id: None,
+                group_name: None,
+                tags: None,
+                fingerprint: None,
+                proxy_id: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+
+        // Simulate stale 'running' state left after browser window closed
+        sqlx::query("UPDATE profiles SET status = 'running', pid = 999999, debugging_port = 9222 WHERE id = ?")
+            .bind(&created.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let fetched = svc.get_profiles().await.unwrap();
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].status, ProfileStatus::Idle);
+        assert!(fetched[0].pid.is_none());
+        assert!(fetched[0].debugging_port.is_none());
+
+        // Also verify cleanup_stale_running_profiles clears any stuck stopping/running rows
+        sqlx::query("UPDATE profiles SET status = 'stopping', pid = 888888 WHERE id = ?")
+            .bind(&created.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        svc.cleanup_stale_running_profiles().await;
+        let fetched_after = svc.get_profiles().await.unwrap();
+        assert_eq!(fetched_after[0].status, ProfileStatus::Idle);
+        assert!(fetched_after[0].pid.is_none());
     }
 }

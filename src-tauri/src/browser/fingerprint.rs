@@ -282,7 +282,8 @@ pub fn build_cli_arguments(
         "--disk-cache-size=209715200".to_string(),
         "--media-cache-size=104857600".to_string(),
 
-        // 6. Suppress telemetry, Chrome/Brave background pings & component updaters
+        // 6. Suppress background apps/extensions after closing last window, plus telemetry
+        "--disable-background-mode".to_string(),
         "--no-pings".to_string(),
         "--disable-domain-reliability".to_string(),
         "--disable-sync".to_string(),

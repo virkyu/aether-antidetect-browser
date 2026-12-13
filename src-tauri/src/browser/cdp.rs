@@ -1,8 +1,10 @@
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -213,14 +215,27 @@ impl CdpCommandSender {
     }
 }
 
+struct DisconnectGuard(Arc<AtomicBool>);
+
+impl Drop for DisconnectGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 pub struct CdpSupervisorHandle {
     shutdown_tx: Option<oneshot::Sender<()>>,
     pub cmd_sender: CdpCommandSender,
+    disconnected: Arc<AtomicBool>,
 }
 
 impl CdpSupervisorHandle {
     pub fn open_tab(&self, url: &str) {
         self.cmd_sender.open_tab(url);
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected.load(Ordering::Acquire)
     }
 
     pub fn stop(&mut self) {
@@ -290,8 +305,12 @@ pub fn spawn_cdp_supervisor(
 ) -> CdpSupervisorHandle {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CdpCommand>();
+    let disconnected = Arc::new(AtomicBool::new(false));
+    let disconnected_worker = Arc::clone(&disconnected);
 
     tokio::spawn(async move {
+        let _guard = DisconnectGuard(disconnected_worker);
+
         let client = match reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(2))
@@ -363,12 +382,43 @@ pub fn spawn_cdp_supervisor(
         let mut pending_cookies_injected = false;
         let mut active_page_session: Option<String> = None;
         let mut pending_calls: HashMap<i64, oneshot::Sender<Result<Value, String>>> = HashMap::new();
+        let mut page_targets: HashSet<String> = HashSet::new();
+        let mut saw_any_page = false;
+        let mut empty_since: Option<tokio::time::Instant> = None;
+        let mut verify_targets_req_id: Option<i64> = None;
+        let mut close_check_tick = tokio::time::interval(Duration::from_millis(650));
+
+        let is_user_page = |info: &Value| -> Option<String> {
+            if info.get("type").and_then(|t| t.as_str()) != Some("page") {
+                return None;
+            }
+            let tid = info.get("targetId").and_then(|t| t.as_str())?;
+            let url = info.get("url").and_then(|u| u.as_str()).unwrap_or("");
+            if url.starts_with("devtools://") || url.starts_with("chrome-extension://") {
+                return None;
+            }
+            Some(tid.to_string())
+        };
 
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
                     tracing::debug!("Shutting down CDP supervisor for profile {}", profile_id);
                     break;
+                }
+                _ = close_check_tick.tick() => {
+                    if saw_any_page
+                        && page_targets.is_empty()
+                        && verify_targets_req_id.is_none()
+                        && empty_since.is_some_and(|t| t.elapsed() >= Duration::from_millis(850))
+                    {
+                        let req_id = next_id;
+                        verify_targets_req_id = Some(req_id);
+                        let check_cmd = make_cdp_cmd(&mut next_id, "Target.getTargets", json!({}), None);
+                        if ws_stream.send(Message::Text(check_cmd.into())).await.is_err() {
+                            break;
+                        }
+                    }
                 }
                 Some(cmd) = cmd_rx.recv() => {
                     match cmd {
@@ -418,6 +468,29 @@ pub fn spawn_cdp_supervisor(
                         continue;
                     };
 
+                    // Verify response when checking if last browser window closed
+                    if verify_targets_req_id.is_some() && val.get("id").and_then(|v| v.as_i64()) == verify_targets_req_id {
+                        verify_targets_req_id = None;
+                        let mut live_count = 0usize;
+                        if let Some(infos) = val.pointer("/result/targetInfos").and_then(|v| v.as_array()) {
+                            for info in infos {
+                                if let Some(tid) = is_user_page(info) {
+                                    live_count += 1;
+                                    page_targets.insert(tid);
+                                }
+                            }
+                        }
+                        if live_count == 0 {
+                            tracing::info!("All page targets closed for profile {}; closing browser session", profile_id);
+                            let close_cmd = make_cdp_cmd(&mut next_id, "Browser.close", json!({}), None);
+                            let _ = ws_stream.send(Message::Text(close_cmd.into())).await;
+                            break;
+                        } else {
+                            empty_since = None;
+                        }
+                        continue;
+                    }
+
                     // Resolve awaiting RPC command if present
                     if let Some(resp_id) = val.get("id").and_then(|v| v.as_i64()) {
                         if let Some(tx) = pending_calls.remove(&resp_id) {
@@ -440,23 +513,46 @@ pub fn spawn_cdp_supervisor(
                     if val.get("id").and_then(|v| v.as_i64()) == Some(get_targets_id) {
                         if let Some(infos) = val.pointer("/result/targetInfos").and_then(|v| v.as_array()) {
                             for info in infos {
-                                if info.get("type").and_then(|t| t.as_str()) == Some("page") {
-                                    if let Some(tid) = info.get("targetId").and_then(|t| t.as_str()) {
-                                        let attach = make_cdp_cmd(
-                                            &mut next_id,
-                                            "Target.attachToTarget",
-                                            json!({ "targetId": tid, "flatten": true }),
-                                            None,
-                                        );
-                                        let _ = ws_stream.send(Message::Text(attach.into())).await;
-                                    }
+                                if let Some(tid) = is_user_page(info) {
+                                    saw_any_page = true;
+                                    page_targets.insert(tid.clone());
+                                    empty_since = None;
+                                    let attach = make_cdp_cmd(
+                                        &mut next_id,
+                                        "Target.attachToTarget",
+                                        json!({ "targetId": tid, "flatten": true }),
+                                        None,
+                                    );
+                                    let _ = ws_stream.send(Message::Text(attach.into())).await;
                                 }
                             }
                         }
                         continue;
                     }
 
-                    if val.get("method").and_then(|m| m.as_str()) == Some("Target.detachedFromTarget") {
+                    let method_name = val.get("method").and_then(|m| m.as_str()).unwrap_or("");
+
+                    if method_name == "Target.targetCreated" {
+                        if let Some(info) = val.pointer("/params/targetInfo") {
+                            if let Some(tid) = is_user_page(info) {
+                                saw_any_page = true;
+                                page_targets.insert(tid);
+                                empty_since = None;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if method_name == "Target.targetDestroyed" {
+                        if let Some(tid) = val.pointer("/params/targetId").and_then(|t| t.as_str()) {
+                            if page_targets.remove(tid) && saw_any_page && page_targets.is_empty() {
+                                empty_since = Some(tokio::time::Instant::now());
+                            }
+                        }
+                        continue;
+                    }
+
+                    if method_name == "Target.detachedFromTarget" {
                         if val.pointer("/params/sessionId").and_then(|s| s.as_str()) == active_page_session.as_deref() {
                             active_page_session = None;
                         }
@@ -464,7 +560,14 @@ pub fn spawn_cdp_supervisor(
                     }
 
                     // Whenever any page target attaches, apply native C++ Emulation overrides + document_start shield
-                    if val.get("method").and_then(|m| m.as_str()) == Some("Target.attachedToTarget") {
+                    if method_name == "Target.attachedToTarget" {
+                        if let Some(info) = val.pointer("/params/targetInfo") {
+                            if let Some(tid) = is_user_page(info) {
+                                saw_any_page = true;
+                                page_targets.insert(tid);
+                                empty_since = None;
+                            }
+                        }
                         let target_type = val.pointer("/params/targetInfo/type").and_then(|t| t.as_str());
                         if target_type == Some("page") {
                             if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
@@ -538,6 +641,7 @@ pub fn spawn_cdp_supervisor(
     CdpSupervisorHandle {
         shutdown_tx: Some(shutdown_tx),
         cmd_sender: CdpCommandSender { tx: cmd_tx },
+        disconnected,
     }
 }
 

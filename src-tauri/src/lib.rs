@@ -8,6 +8,7 @@ pub mod services;
 mod tests;
 
 use std::sync::Arc;
+use tauri::Emitter;
 use browser::{guardian::GuardianService, ProcessManager};
 use database::init_db;
 use services::ProfileService;
@@ -42,6 +43,7 @@ pub fn run() {
 
     let process_mgr = ProcessManager::new(Some(Arc::clone(&guardian)));
     let profile_service = Arc::new(ProfileService::new(pool, process_mgr));
+    let svc_for_watcher = Arc::clone(&profile_service);
 
     tauri::Builder::default()
         .manage(profile_service)
@@ -79,7 +81,21 @@ pub fn run() {
             commands::get_activity_logs,
             commands::clear_activity_logs,
         ])
-        .setup(|_app| {
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let svc = Arc::clone(&svc_for_watcher);
+            tauri::async_runtime::spawn(async move {
+                svc.cleanup_stale_running_profiles().await;
+                let mut ticker = tokio::time::interval(std::time::Duration::from_millis(650));
+                loop {
+                    ticker.tick().await;
+                    if let Ok(closed_profiles) = svc.sync_exited_profiles().await {
+                        if !closed_profiles.is_empty() {
+                            let _ = app_handle.emit("profiles-updated", closed_profiles);
+                        }
+                    }
+                }
+            });
             tracing::info!("Aether Browser desktop workspace initialized.");
             Ok(())
         })
