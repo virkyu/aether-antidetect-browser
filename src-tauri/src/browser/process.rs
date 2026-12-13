@@ -235,10 +235,12 @@ impl ProcessManager {
         if let Some(prof) = prefs_data.get_mut("profile").and_then(|v| v.as_object_mut()) {
             prof.insert("exit_type".to_string(), serde_json::json!("Normal"));
             prof.insert("exited_cleanly".to_string(), serde_json::json!(true));
+            prof.insert("cookie_controls_mode".to_string(), serde_json::json!(0));
         } else {
             prefs_data["profile"] = serde_json::json!({
                 "exit_type": "Normal",
-                "exited_cleanly": true
+                "exited_cleanly": true,
+                "cookie_controls_mode": 0
             });
         }
 

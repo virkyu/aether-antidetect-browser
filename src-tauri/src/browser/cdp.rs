@@ -565,24 +565,32 @@ pub fn spawn_cdp_supervisor(
                             }
                         }
                         let target_type = val.pointer("/params/targetInfo/type").and_then(|t| t.as_str());
-                        if target_type == Some("page") {
+                        let is_page = target_type == Some("page");
+                        let is_frame = target_type == Some("iframe");
+                        let is_worker = matches!(
+                            target_type,
+                            Some("worker" | "shared_worker" | "service_worker")
+                        );
+                        if is_page || is_frame {
                             if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
                                 page_sessions.insert(sid.to_string());
-                                active_page_session = Some(sid.to_string());
+                                if is_page {
+                                    active_page_session = Some(sid.to_string());
 
-                                // Inject queued cookies before any page loads
-                                if !pending_cookies_injected {
-                                    pending_cookies_injected = true;
-                                    let queued = take_pending_cookies(&profile_dir).await;
-                                    if !queued.is_empty() {
-                                        let params: Vec<Value> = queued.iter().map(to_cdp_cookie_param).collect();
-                                        let set_cmd = make_cdp_cmd(
-                                            &mut next_id,
-                                            "Storage.setCookies",
-                                            json!({ "cookies": params }),
-                                            None,
-                                        );
-                                        let _ = ws_stream.send(Message::Text(set_cmd.into())).await;
+                                    // Inject queued cookies before any page loads
+                                    if !pending_cookies_injected {
+                                        pending_cookies_injected = true;
+                                        let queued = take_pending_cookies(&profile_dir).await;
+                                        if !queued.is_empty() {
+                                            let params: Vec<Value> = queued.iter().map(to_cdp_cookie_param).collect();
+                                            let set_cmd = make_cdp_cmd(
+                                                &mut next_id,
+                                                "Storage.setCookies",
+                                                json!({ "cookies": params }),
+                                                None,
+                                            );
+                                            let _ = ws_stream.send(Message::Text(set_cmd.into())).await;
+                                        }
                                     }
                                 }
 
@@ -602,7 +610,7 @@ pub fn spawn_cdp_supervisor(
                                 }
 
                                 // Fallback: if Chromium opened its initial tab on about:blank or newtab, navigate it to Guardian Start Page
-                                if !startup_navigated {
+                                if is_page && !startup_navigated {
                                     if let Some(ref s_url) = start_url {
                                         let tab_url = val
                                             .pointer("/params/targetInfo/url")
@@ -626,6 +634,20 @@ pub fn spawn_cdp_supervisor(
                                             startup_navigated = true;
                                         }
                                     }
+                                }
+                            }
+                        } else if is_worker {
+                            if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
+                                let w_cmds = build_worker_spoof_commands(
+                                    &mut next_id,
+                                    sid,
+                                    &fp,
+                                    &ua_meta,
+                                    nav_platform,
+                                    &locale,
+                                );
+                                for c in w_cmds {
+                                    let _ = ws_stream.send(Message::Text(c.into())).await;
                                 }
                             }
                         }
@@ -680,6 +702,14 @@ fn build_target_spoof_commands(
     let mut out = vec![
         make("Page.enable", json!({})),
         make(
+            "Target.setAutoAttach",
+            json!({
+                "autoAttach": true,
+                "waitForDebuggerOnStart": false,
+                "flatten": true
+            }),
+        ),
+        make(
             "Emulation.setUserAgentOverride",
             json!({
                 "userAgent": fp.user_agent,
@@ -719,6 +749,45 @@ fn build_target_spoof_commands(
     }
 
     out
+}
+
+fn build_worker_spoof_commands(
+    next_id: &mut i64,
+    session_id: &str,
+    fp: &FingerprintConfig,
+    ua_meta: &Value,
+    nav_platform: &str,
+    locale: &str,
+) -> Vec<String> {
+    let mut make = |method: &str, params: Value| -> String {
+        let id = *next_id;
+        *next_id += 1;
+        json!({
+            "id": id,
+            "sessionId": session_id,
+            "method": method,
+            "params": params
+        })
+        .to_string()
+    };
+
+    vec![
+        make(
+            "Emulation.setUserAgentOverride",
+            json!({
+                "userAgent": fp.user_agent,
+                "acceptLanguage": fp.language,
+                "platform": nav_platform,
+                "userAgentMetadata": ua_meta
+            }),
+        ),
+        make("Emulation.setTimezoneOverride", json!({ "timezoneId": fp.timezone })),
+        make("Emulation.setLocaleOverride", json!({ "locale": locale })),
+        make(
+            "Emulation.setHardwareConcurrencyOverride",
+            json!({ "hardwareConcurrency": fp.hardware_concurrency }),
+        ),
+    ]
 }
 
 #[cfg(test)]
