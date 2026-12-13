@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { AppShell, type NavTab } from './components/layout/AppShell';
 import { ProfileTable } from './components/profiles/ProfileTable';
 import { ProfileModal } from './components/profiles/ProfileModal';
@@ -12,11 +13,15 @@ import { ActivityView } from './components/settings/ActivityView';
 import { useProfileStore } from './stores/profileStore';
 import { useProxyStore } from './stores/proxyStore';
 import { useUIStore } from './stores/uiStore';
+import type { Profile } from './types/profile';
 import { Puzzle } from 'lucide-react';
 
 export function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>('profiles');
-  const { loadProfiles } = useProfileStore();
+  const { loadProfiles, syncProfilesSilent, applyExternalProfileUpdates } = useProfileStore();
+  const hasRunningProfiles = useProfileStore((state) =>
+    state.profiles.some((p) => p.status === 'running' || p.status === 'stopping')
+  );
   const { loadProxies } = useProxyStore();
 
   useEffect(() => {
@@ -25,6 +30,49 @@ export function App() {
     loadProxies().catch((err) => console.log('Tauri IPC init loadProxies:', err));
     useUIStore.getState().syncGuardianToBackend();
   }, [loadProfiles, loadProxies]);
+
+  // Real-time event listener when any Chromium profile window is closed manually via X
+  useEffect(() => {
+    let unlistenFn: (() => void) | null = null;
+    let disposed = false;
+
+    listen<Profile[]>('profiles-updated', (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        applyExternalProfileUpdates(event.payload);
+      } else {
+        void syncProfilesSilent();
+      }
+    })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      if (unlistenFn) unlistenFn();
+    };
+  }, [applyExternalProfileUpdates, syncProfilesSilent]);
+
+  // Lightweight fallback sync on window focus and while any profile is marked active
+  useEffect(() => {
+    if (!hasRunningProfiles) return;
+    const onFocus = () => {
+      void syncProfilesSilent();
+    };
+    window.addEventListener('focus', onFocus);
+    const intervalId = window.setInterval(() => {
+      void syncProfilesSilent();
+    }, 2000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [hasRunningProfiles, syncProfilesSilent]);
 
   return (
     <AppShell currentTab={currentTab} onTabChange={setCurrentTab}>

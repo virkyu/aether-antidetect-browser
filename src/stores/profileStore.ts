@@ -20,6 +20,8 @@ interface ProfileState {
 
   // Actions
   loadProfiles: () => Promise<void>;
+  syncProfilesSilent: () => Promise<void>;
+  applyExternalProfileUpdates: (updated: Profile[]) => void;
   setSelectedProfileId: (id: string | null) => void;
   createProfile: (input: CreateProfileInput) => Promise<Profile>;
   bulkCreateProfiles: (input: BulkCreateProfilesInput) => Promise<Profile[]>;
@@ -76,6 +78,39 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       console.error('Failed to load profiles:', err);
       set({ error: String(err), isLoading: false });
     }
+  },
+
+  syncProfilesSilent: async () => {
+    try {
+      const data = await invoke<Profile[]>('get_profiles');
+      const current = get().profiles;
+      const changed =
+        data.length !== current.length ||
+        data.some((next, idx) => {
+          const prev = current[idx];
+          return (
+            !prev ||
+            prev.id !== next.id ||
+            prev.status !== next.status ||
+            prev.pid !== next.pid ||
+            prev.debuggingPort !== next.debuggingPort ||
+            prev.totalRuntimeSec !== next.totalRuntimeSec
+          );
+        });
+      if (changed) {
+        set({ profiles: data });
+      }
+    } catch {
+      // Ignore transient IPC errors during background poll
+    }
+  },
+
+  applyExternalProfileUpdates: (updated: Profile[]) => {
+    if (!updated || updated.length === 0) return;
+    const byId = new Map(updated.map((p) => [p.id, p]));
+    set((state) => ({
+      profiles: state.profiles.map((p) => byId.get(p.id) ?? p),
+    }));
   },
 
   createProfile: async (input: CreateProfileInput) => {
