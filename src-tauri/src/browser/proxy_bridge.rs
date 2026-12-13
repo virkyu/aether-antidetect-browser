@@ -367,6 +367,20 @@ pub fn build_upstream_http_header(
             if k_lower == "proxy-authorization" {
                 continue;
             }
+            if rewrite_absolute_uri_for_origin
+                && matches!(
+                    k_lower.as_str(),
+                    "forwarded"
+                        | "x-forwarded-for"
+                        | "x-forwarded-host"
+                        | "x-forwarded-proto"
+                        | "x-real-ip"
+                        | "client-ip"
+                        | "via"
+                )
+            {
+                continue;
+            }
             if force_close && (k_lower == "connection" || k_lower == "proxy-connection") {
                 continue;
             }
@@ -664,13 +678,22 @@ async fn connect_http_proxy_stream(
         return Err("Upstream HTTP proxy rejected authentication (407)".to_string());
     }
 
+    if !(200..300).contains(&status_code) {
+        let _ = client.write_all(&resp_buf).await;
+        return Err(format!("Upstream HTTP proxy CONNECT status {}", status_code));
+    }
+
+    // Normalize 200 Connection Established so upstream proxy banners never propagate into the client
     client
-        .write_all(&resp_buf)
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await
         .map_err(|e| format!("Failed forwarding CONNECT reply to browser: {}", e))?;
 
-    if !(200..300).contains(&status_code) {
-        return Err(format!("Upstream HTTP proxy CONNECT status {}", status_code));
+    if resp_buf.len() > resp_end {
+        client
+            .write_all(&resp_buf[resp_end..])
+            .await
+            .map_err(|e| format!("Failed forwarding CONNECT trailing payload: {}", e))?;
     }
 
     if !trailing.is_empty() {

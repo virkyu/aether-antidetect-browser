@@ -10,8 +10,12 @@ use crate::browser::cdp::{spawn_cdp_supervisor, CdpCommandSender, CdpSupervisorH
 use crate::browser::cookies::save_cookie_snapshot;
 use crate::browser::fingerprint::{
     build_cli_arguments, create_proxy_auth_extension, detect_chromium_executable,
+    sync_fingerprint_with_executable,
 };
-use crate::browser::guardian::{GuardianProxyMeta, GuardianService};
+use crate::browser::guardian::{
+    align_fingerprint_to_proxy_geo, resolve_https_proxy_geo_fast, resolve_proxy_geo_fast,
+    GuardianProxyMeta, GuardianService,
+};
 use crate::browser::proxy_bridge::{start_proxy_bridge, ProxyBridgeHandle, UpstreamProxyConfig};
 use crate::browser::shield::create_shield_extension;
 use crate::models::{FingerprintConfig, WebRtcPolicy};
@@ -158,6 +162,31 @@ impl ProcessManager {
         }
 
         let has_proxy = !matches!(proxy_mode, LaunchProxyMode::None);
+        let mut effective_fp = sync_fingerprint_with_executable(fp, &exe_path);
+        if has_proxy {
+            let geo_opt = match &proxy_mode {
+                LaunchProxyMode::Bridge { cfg, .. } => resolve_proxy_geo_fast(cfg).await,
+                LaunchProxyMode::HttpsDirect { proxy_url, auth, .. } => {
+                    resolve_https_proxy_geo_fast(proxy_url, *auth).await
+                }
+                LaunchProxyMode::None => None,
+            };
+            if let Some(geo) = geo_opt {
+                tracing::info!(
+                    "Aligned profile {} runtime geo to proxy exit {} ({}, tz={})",
+                    profile_id,
+                    geo.country_code,
+                    geo.latitude
+                        .zip(geo.longitude)
+                        .map(|(a, b)| format!("{:.2},{:.2}", a, b))
+                        .unwrap_or_else(|| "no-coords".to_string()),
+                    geo.timezone
+                );
+                align_fingerprint_to_proxy_geo(&mut effective_fp, &geo);
+            }
+        }
+        let fp = &effective_fp;
+
         let guardian_port = self.guardian.as_ref().map(|g| g.port);
         let start_url_string = guardian_port
             .map(|gp| format!("http://127.0.0.1:{}/start?profileId={}", gp, profile_id));

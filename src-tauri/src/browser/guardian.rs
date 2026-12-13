@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::browser::cdp::CdpCommandSender;
 use crate::browser::proxy_bridge::{ProxyEpoch, UpstreamProxyConfig, UpstreamProxyType};
-use crate::models::{FingerprintConfig, Proxy, ProxyProtocol, ProxyStatus};
+use crate::models::{FingerprintConfig, GeolocationConfig, Proxy, ProxyProtocol, ProxyStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -696,7 +696,7 @@ fn build_reqwest_client_for_upstream(
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .pool_idle_timeout(Duration::from_secs(15))
-        .user_agent("Aether-Guardian/1.0.10");
+        .user_agent("Aether-Guardian/1.0.11");
 
     if let Some(cfg) = upstream {
         let scheme = match cfg.kind {
@@ -736,6 +736,14 @@ async fn fetch_quick_exit_ip(upstream: Option<&UpstreamProxyConfig>) -> Result<S
     Ok(parsed.ip)
 }
 
+#[derive(Debug, Clone)]
+pub struct ProxyGeoContext {
+    pub country_code: String,
+    pub timezone: String,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+}
+
 #[derive(Debug, Deserialize)]
 struct IpApiResp {
     status: String,
@@ -748,6 +756,10 @@ struct IpApiResp {
     region_name: Option<String>,
     city: Option<String>,
     timezone: Option<String>,
+    #[serde(default)]
+    lat: Option<f64>,
+    #[serde(default)]
+    lon: Option<f64>,
     isp: Option<String>,
     org: Option<String>,
     #[serde(rename = "as")]
@@ -767,8 +779,164 @@ struct IpWhoIsResp {
     country_code: Option<String>,
     region: Option<String>,
     city: Option<String>,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
     connection: Option<IpWhoConn>,
     timezone: Option<IpWhoTz>,
+}
+
+pub fn default_accept_language_for_country(country_code: &str) -> Option<&'static str> {
+    match country_code.trim().to_ascii_uppercase().as_str() {
+        "PL" => Some("pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "US" => Some("en-US,en;q=0.9"),
+        "GB" | "UK" => Some("en-GB,en;q=0.9,en-US;q=0.8"),
+        "CA" => Some("en-CA,en;q=0.9,fr-CA;q=0.8"),
+        "AU" => Some("en-AU,en;q=0.9"),
+        "DE" => Some("de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "AT" => Some("de-AT,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "CH" => Some("de-CH,de;q=0.9,fr-CH;q=0.8,en-US;q=0.7"),
+        "FR" => Some("fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "BE" => Some("fr-BE,nl-BE;q=0.9,en-US;q=0.8"),
+        "NL" => Some("nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "ES" => Some("es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "MX" => Some("es-MX,es;q=0.9,en-US;q=0.8"),
+        "IT" => Some("it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7"),
+        "PT" => Some("pt-PT,pt;q=0.9,en-US;q=0.8"),
+        "BR" => Some("pt-BR,pt;q=0.9,en-US;q=0.8"),
+        "SE" => Some("sv-SE,sv;q=0.9,en-US;q=0.8"),
+        "NO" => Some("nb-NO,nb;q=0.9,en-US;q=0.8"),
+        "DK" => Some("da-DK,da;q=0.9,en-US;q=0.8"),
+        "FI" => Some("fi-FI,fi;q=0.9,en-US;q=0.8"),
+        "CZ" => Some("cs-CZ,cs;q=0.9,en-US;q=0.8"),
+        "SK" => Some("sk-SK,sk;q=0.9,en-US;q=0.8"),
+        "UA" => Some("uk-UA,uk;q=0.9,en-US;q=0.8"),
+        "RO" => Some("ro-RO,ro;q=0.9,en-US;q=0.8"),
+        "HU" => Some("hu-HU,hu;q=0.9,en-US;q=0.8"),
+        "TR" => Some("tr-TR,tr;q=0.9,en-US;q=0.8"),
+        "IE" => Some("en-IE,en;q=0.9,en-US;q=0.8"),
+        "SG" => Some("en-SG,en;q=0.9,zh;q=0.8"),
+        "JP" => Some("ja-JP,ja;q=0.9,en-US;q=0.8"),
+        "KR" => Some("ko-KR,ko;q=0.9,en-US;q=0.8"),
+        "AE" => Some("ar-AE,ar;q=0.9,en-US;q=0.8"),
+        "IN" => Some("en-IN,en;q=0.9"),
+        _ => None,
+    }
+}
+
+/// Synchronizes runtime browser timezone, Accept-Language locale, and auto geolocation with
+/// the real exit IP's geographic metadata so anti-bot systems never flag TZ/IP/locale mismatches.
+pub fn align_fingerprint_to_proxy_geo(fp: &mut FingerprintConfig, geo: &ProxyGeoContext) {
+    let tz = geo.timezone.trim();
+    if !tz.is_empty() {
+        fp.timezone = tz.to_string();
+    }
+
+    if fp.geolocation.mode == "auto" {
+        if let (Some(lat), Some(lon)) = (geo.latitude, geo.longitude) {
+            fp.geolocation = GeolocationConfig {
+                mode: "manual".to_string(),
+                latitude: Some(lat),
+                longitude: Some(lon),
+                accuracy: Some(50.0),
+            };
+        }
+    }
+
+    let cc = geo.country_code.trim().to_ascii_uppercase();
+    if cc.len() == 2 && cc != "??" {
+        let primary_tag = fp
+            .language
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+
+        if let Some(expected_lang) = default_accept_language_for_country(&cc) {
+            let expected_prefix = expected_lang
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .split('-')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let primary_lang_only = primary_tag.split('-').next().unwrap_or("");
+            if primary_lang_only != expected_prefix
+                || (expected_prefix == "en" && !primary_tag.ends_with(&cc.to_ascii_lowercase()))
+            {
+                fp.language = expected_lang.to_string();
+            }
+        } else if !primary_tag.starts_with("en") {
+            fp.language = "en-US,en;q=0.9".to_string();
+        }
+    }
+}
+
+async fn query_geo_with_client(client: &reqwest::Client) -> Option<ProxyGeoContext> {
+    if let Ok(resp) = client
+        .get("http://ip-api.com/json/?fields=status,countryCode,timezone,lat,lon")
+        .send()
+        .await
+    {
+        if let Ok(data) = resp.json::<IpApiResp>().await {
+            if data.status == "success" {
+                return Some(ProxyGeoContext {
+                    country_code: data.country_code.unwrap_or_else(|| "??".to_string()),
+                    timezone: data.timezone.unwrap_or_default(),
+                    latitude: data.lat,
+                    longitude: data.lon,
+                });
+            }
+        }
+    }
+
+    if let Ok(resp) = client.get("https://ipwho.is/").send().await {
+        if let Ok(data) = resp.json::<IpWhoIsResp>().await {
+            if data.success.unwrap_or(false) {
+                return Some(ProxyGeoContext {
+                    country_code: data.country_code.unwrap_or_else(|| "??".to_string()),
+                    timezone: data.timezone.and_then(|t| t.id).unwrap_or_default(),
+                    latitude: data.latitude,
+                    longitude: data.longitude,
+                });
+            }
+        }
+    }
+
+    None
+}
+
+pub async fn resolve_proxy_geo_fast(upstream: &UpstreamProxyConfig) -> Option<ProxyGeoContext> {
+    let client = build_reqwest_client_for_upstream(Some(upstream), 3).ok()?;
+    tokio::time::timeout(Duration::from_secs(3), query_geo_with_client(&client))
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn resolve_https_proxy_geo_fast(
+    proxy_url: &str,
+    auth: Option<(&str, &str)>,
+) -> Option<ProxyGeoContext> {
+    let mut proxy = reqwest::Proxy::all(proxy_url).ok()?;
+    if let Some((u, p)) = auth {
+        if !u.is_empty() {
+            proxy = proxy.basic_auth(u, p);
+        }
+    }
+    let client = reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_secs(3))
+        .user_agent("Aether-Guardian/1.0.11")
+        .build()
+        .ok()?;
+    tokio::time::timeout(Duration::from_secs(3), query_geo_with_client(&client))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1615,12 +1783,53 @@ async fn handle_api_refresh_proxy(
         None => None,
     };
     let settings = svc.settings.read().await.clone();
-    let report = inspect_ip_and_fraud(upstream_opt.as_ref(), proxy_meta.as_ref(), &fp, &settings).await;
+    let mut report = inspect_ip_and_fraud(upstream_opt.as_ref(), proxy_meta.as_ref(), &fp, &settings).await;
+
+    let mut updated_fp: Option<FingerprintConfig> = None;
+    let mut cdp_to_sync: Option<CdpCommandSender> = None;
+    if report.error.is_none() && report.proxy_used && !report.timezone.trim().is_empty() {
+        let mut aligned = fp.clone();
+        align_fingerprint_to_proxy_geo(
+            &mut aligned,
+            &ProxyGeoContext {
+                country_code: report.country_code.clone(),
+                timezone: report.timezone.clone(),
+                latitude: None,
+                longitude: None,
+            },
+        );
+        if aligned.timezone != report.profile_timezone || aligned.language != fp.language {
+            let (score, risk_level, country_ok, tz_ok, factors) = compute_fraud_analytics(
+                &report.country_code,
+                &report.timezone,
+                &report.isp,
+                &report.org,
+                &report.asn,
+                report.is_proxy,
+                report.is_hosting,
+                report.is_mobile,
+                report.proxy_used,
+                &settings.expected_country,
+                &aligned.timezone,
+            );
+            report.profile_timezone = aligned.timezone.clone();
+            report.timezone_matches_profile = tz_ok;
+            report.country_matches_expected = country_ok;
+            report.fraud_score = score;
+            report.risk_level = risk_level;
+            report.factors = factors;
+            updated_fp = Some(aligned);
+        }
+    }
 
     {
         let mut map = svc.sessions.lock().await;
         if let Some(sess) = map.get_mut(&q.profile_id) {
             sess.proxy_meta = proxy_meta;
+            if let Some(ref next_fp) = updated_fp {
+                sess.fp = next_fp.clone();
+                cdp_to_sync = Some(sess.cdp_sender.clone());
+            }
             sess.latest_ip = Some(report.clone());
             if report.error.is_none() {
                 sess.baseline_ip = Some(report.clone());
@@ -1628,6 +1837,10 @@ async fn handle_api_refresh_proxy(
             sess.pending_change = None;
             sess.is_refreshing = false;
         }
+    }
+
+    if let (Some(sender), Some(next_fp)) = (cdp_to_sync, updated_fp) {
+        sender.update_geo(next_fp);
     }
 
     if report.error.is_none() {

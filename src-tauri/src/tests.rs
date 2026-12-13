@@ -2,8 +2,14 @@
 mod tests {
     use std::path::PathBuf;
     use crate::browser::guardian::compute_fraud_analytics;
-    use crate::browser::shield::{deterministic_webgl_profile, generate_spoof_js, primary_locale};
-    use crate::browser::{build_cli_arguments, detect_chromium_executable, ProcessManager};
+    use crate::browser::shield::{
+        build_user_agent_metadata_value, clamp_device_memory_gb, deterministic_webgl_profile,
+        generate_spoof_js, primary_locale,
+    };
+    use crate::browser::{
+        build_cli_arguments, detect_chromium_executable, sync_fingerprint_with_executable,
+        ProcessManager,
+    };
     use crate::models::{FingerprintConfig, OsType, WebRtcPolicy};
 
     #[test]
@@ -12,7 +18,7 @@ mod tests {
         assert_eq!(fp.screen_width, 1920);
         assert_eq!(fp.screen_height, 1080);
         assert_eq!(fp.hardware_concurrency, 8);
-        assert_eq!(fp.device_memory_gb, 16);
+        assert_eq!(fp.device_memory_gb, 8);
         assert!(fp.user_agent.contains("Chrome"));
     }
 
@@ -38,6 +44,8 @@ mod tests {
         assert!(args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:41234"));
         assert!(args.iter().any(|a| a.contains("webrtc-ip-handling-policy=disable_non_proxied_udp")));
         assert!(!args.iter().any(|a| a == "--disable-webrtc"));
+        assert!(!args.iter().any(|a| a == "--remote-allow-origins=*"));
+        assert!(!args.iter().any(|a| a == "--test-type"));
         assert_eq!(args.last().unwrap(), start_url);
     }
 
@@ -404,5 +412,94 @@ mod tests {
         let fetched_after = svc.get_profiles().await.unwrap();
         assert_eq!(fetched_after[0].status, ProfileStatus::Idle);
         assert!(fetched_after[0].pid.is_none());
+    }
+
+    #[test]
+    fn test_device_memory_clamping_and_client_hints_alignment() {
+        assert_eq!(clamp_device_memory_gb(32), 8.0);
+        assert_eq!(clamp_device_memory_gb(16), 8.0);
+        assert_eq!(clamp_device_memory_gb(8), 8.0);
+        assert_eq!(clamp_device_memory_gb(4), 4.0);
+        assert_eq!(clamp_device_memory_gb(0), 0.5);
+
+        let mut fp = FingerprintConfig::default();
+        fp.device_memory_gb = 32;
+        fp.browser_version = "159.0.8154.59".to_string();
+
+        let meta = build_user_agent_metadata_value(&fp);
+        let brands = meta["brands"].as_array().unwrap();
+        assert_eq!(brands[0]["brand"], "Not(A:Brand");
+        assert_eq!(brands[0]["version"], "99");
+        assert_eq!(brands[1]["version"], "159");
+        assert_eq!(meta["fullVersionList"][1]["version"], "159.0.8154.59");
+
+        let js = generate_spoof_js("test-stealth-profile", &fp, true);
+        assert!(js.contains("\"deviceMemory\":8.0"));
+        assert!(!js.contains("\"deviceMemory\":32"));
+        assert!(!js.contains("__aetherShieldApplied"));
+        assert!(js.contains("OffscreenCanvasRenderingContext2D"));
+        assert!(js.contains("\"version\":\"99\""));
+        assert!(js.contains("159.0.8154.59"));
+    }
+
+    #[test]
+    fn test_sync_fingerprint_sanitizes_fake_os_and_matches_installed_version() {
+        let base_dir = std::env::temp_dir().join(format!("aether_ver_test_{}", uuid::Uuid::new_v4()));
+        let ver_dir = base_dir.join("159.0.8154.59");
+        std::fs::create_dir_all(&ver_dir).unwrap();
+        let fake_exe = base_dir.join("chrome.exe");
+        std::fs::write(&fake_exe, b"MZ").unwrap();
+
+        let mut fp = FingerprintConfig::default();
+        fp.user_agent = "Mozilla/5.0 (Windows NT 11.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36".to_string();
+        fp.browser_version = "133.0.0.0".to_string();
+
+        let synced = sync_fingerprint_with_executable(&fp, &fake_exe);
+        let _ = std::fs::remove_dir_all(&base_dir);
+
+        assert!(!synced.user_agent.contains("Windows NT 11.0"));
+        assert!(synced.user_agent.contains("Windows NT 10.0"));
+        assert!(synced.user_agent.contains("Chrome/159.0.0.0"));
+        assert_eq!(synced.browser_version, "159.0.8154.59");
+    }
+
+    #[test]
+    fn test_proxy_geo_alignment_updates_timezone_language_and_auto_geolocation() {
+        use crate::browser::guardian::{align_fingerprint_to_proxy_geo, ProxyGeoContext};
+
+        let mut fp = FingerprintConfig::default();
+        fp.timezone = "Europe/Warsaw".to_string();
+        fp.language = "pl-PL,pl;q=0.9,en-US;q=0.8".to_string();
+
+        let geo_de = ProxyGeoContext {
+            country_code: "DE".to_string(),
+            timezone: "Europe/Berlin".to_string(),
+            latitude: Some(52.52),
+            longitude: Some(13.405),
+        };
+        align_fingerprint_to_proxy_geo(&mut fp, &geo_de);
+
+        assert_eq!(fp.timezone, "Europe/Berlin");
+        assert!(fp.language.starts_with("de-DE"));
+        assert_eq!(fp.geolocation.mode, "manual");
+        assert_eq!(fp.geolocation.latitude, Some(52.52));
+        assert_eq!(fp.geolocation.longitude, Some(13.405));
+    }
+
+    #[test]
+    fn test_proxy_bridge_strips_forwarding_headers_on_origin() {
+        use crate::browser::proxy_bridge::build_upstream_http_header;
+
+        let raw = "GET http://example.com/test HTTP/1.1\r\nHost: example.com\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic secret\r\nX-Forwarded-For: 1.2.3.4\r\nForwarded: for=1.2.3.4\r\nVia: 1.1 proxy\r\nX-Real-IP: 1.2.3.4\r\n\r\n";
+        let rebuilt = String::from_utf8(build_upstream_http_header(raw, None, true, true)).unwrap();
+
+        assert!(rebuilt.starts_with("GET /test HTTP/1.1\r\n"));
+        assert!(!rebuilt.contains("X-Forwarded-For"));
+        assert!(!rebuilt.contains("Forwarded:"));
+        assert!(!rebuilt.contains("Via:"));
+        assert!(!rebuilt.contains("X-Real-IP"));
+        assert!(!rebuilt.contains("Proxy-Authorization"));
+        assert!(!rebuilt.contains("Proxy-Connection"));
+        assert!(rebuilt.contains("Connection: close\r\n"));
     }
 }
