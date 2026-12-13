@@ -123,6 +123,101 @@ pub fn detect_chromium_executable(preferred_browser: Option<&BrowserType>) -> Op
         .or_else(find_edge)
 }
 
+pub fn parse_four_part_version(name: &str) -> Option<(u32, u32, u32, u32)> {
+    let mut parts = name.split('.');
+    let a = parts.next()?.parse::<u32>().ok()?;
+    let b = parts.next()?.parse::<u32>().ok()?;
+    let c = parts.next()?.parse::<u32>().ok()?;
+    let d = parts.next()?.parse::<u32>().ok()?;
+    if parts.next().is_some() || a == 0 {
+        return None;
+    }
+    Some((a, b, c, d))
+}
+
+/// Detects the installed Chromium major/full version from the binary directory layout on disk.
+/// On Windows, Chrome, Brave, and Edge store a `<major>.<minor>.<build>.<patch>` folder adjacent
+/// to the executable, allowing TLS JA4 & HTTP/2 fingerprints to stay synchronized with UA/Client Hints.
+pub fn detect_chromium_version(exe_path: &Path) -> Option<(u32, String)> {
+    let parent = exe_path.parent()?;
+    let mut best: Option<(u32, u32, u32, u32)> = None;
+
+    if let Ok(entries) = std::fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() {
+                continue;
+            }
+            if let Some(name) = entry.file_name().to_str() {
+                if let Some(ver) = parse_four_part_version(name) {
+                    if best.is_none_or(|cur| ver > cur) {
+                        best = Some(ver);
+                    }
+                }
+            }
+        }
+    }
+
+    let (maj, min, bld, pat) = best?;
+    let exe_name = exe_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // Chrome uses minor == 0 (e.g. 159.0.8154.59); Brave encodes its own release in minor/build,
+    // so only expose the full 4-part Chromium build for Chrome itself.
+    let full = if exe_name.starts_with("chrome") && min == 0 {
+        format!("{}.{}.{}.{}", maj, min, bld, pat)
+    } else {
+        format!("{}.0.0.0", maj)
+    };
+    Some((maj, full))
+}
+
+fn replace_ua_token_version(ua: &str, token: &str, replacement_ver: &str) -> String {
+    let Some(idx) = ua.find(token) else {
+        return ua.to_string();
+    };
+    let ver_start = idx + token.len();
+    let tail = &ua[ver_start..];
+    let ver_len = tail
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(tail.len());
+    if ver_len == 0 {
+        return ua.to_string();
+    }
+    let mut out = String::with_capacity(ua.len() + 8);
+    out.push_str(&ua[..ver_start]);
+    out.push_str(replacement_ver);
+    out.push_str(&tail[ver_len..]);
+    out
+}
+
+/// Aligns fingerprint UA/version fields with the real browser binary so TLS ClientHello (JA4),
+/// HTTP/2 SETTINGS, User-Agent, and Sec-CH-UA headers match seamlessly at launch time.
+pub fn sync_fingerprint_with_executable(fp: &FingerprintConfig, exe_path: &Path) -> FingerprintConfig {
+    let mut out = fp.clone();
+
+    // Sanitize synthetic OS tokens that real Chrome never emits (Chrome freezes Windows at NT 10.0
+    // and macOS at Intel Mac OS X 10_15_7).
+    out.user_agent = out
+        .user_agent
+        .replace("Windows NT 11.0", "Windows NT 10.0")
+        .replace("Apple Mac OS X 14_7_2", "Intel Mac OS X 10_15_7");
+
+    if let Some((bin_major, bin_full)) = detect_chromium_version(exe_path) {
+        let reduced_ver = format!("{}.0.0.0", bin_major);
+        out.user_agent = replace_ua_token_version(&out.user_agent, "Chrome/", &reduced_ver);
+        out.user_agent = replace_ua_token_version(&out.user_agent, "Edg/", &reduced_ver);
+        out.browser_version = bin_full;
+    }
+
+    out
+}
+
 pub fn extract_proxy_host(proxy_str: &str) -> Option<&str> {
     let clean = proxy_str
         .trim_start_matches("http://")
@@ -162,20 +257,19 @@ pub async fn create_proxy_auth_extension(
         .map_err(|e| format!("Failed to create proxy auth extension directory: {}", e))?;
 
     let manifest_json = r#"{
-  "version": "1.0.0",
-  "manifest_version": 2,
+  "version": "1.0.1",
+  "manifest_version": 3,
   "name": "Aether Proxy Auto-Auth",
   "permissions": [
-    "proxy",
-    "<all_urls>",
     "webRequest",
-    "webRequestBlocking"
+    "webRequestAuthProvider"
+  ],
+  "host_permissions": [
+    "<all_urls>"
   ],
   "background": {
-    "scripts": ["background.js"],
-    "persistent": true
-  },
-  "minimum_chrome_version": "22.0.0"
+    "service_worker": "background.js"
+  }
 }"#;
 
     let user_escaped = serde_json::to_string(username).unwrap_or_else(|_| format!("\"{}\"", username));
@@ -204,14 +298,7 @@ chrome.webRequest.onAuthRequired.addListener(
   }},
   {{ urls: ["<all_urls>"] }},
   ["blocking"]
-);
-
-// High-frequency keepalive to prevent Chromium / Brave from ever idling or suspending this auth worker
-setInterval(function() {{
-  if (chrome.runtime && chrome.runtime.getPlatformInfo) {{
-    chrome.runtime.getPlatformInfo(function() {{}});
-  }}
-}}, 5000);"#,
+);"#,
         user_escaped, pass_escaped
     );
 
@@ -251,10 +338,8 @@ pub fn build_cli_arguments(
     let mut args = vec![
         format!("--user-data-dir={}", user_data_dir.to_string_lossy()),
         format!("--remote-debugging-port={}", port),
-        "--remote-allow-origins=*".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--test-type".to_string(),
         "--disable-blink-features=AutomationControlled".to_string(),
         format!("--user-agent={}", fp.user_agent),
         format!("--window-size={},{}", fp.screen_width, fp.screen_height),

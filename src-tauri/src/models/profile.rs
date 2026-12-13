@@ -116,10 +116,10 @@ pub struct FingerprintConfig {
 impl Default for FingerprintConfig {
     fn default() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36".to_string(),
             os_type: OsType::Windows,
             browser_type: BrowserType::Chrome,
-            browser_version: "133.0.0.0".to_string(),
+            browser_version: "159.0.0.0".to_string(),
             screen_width: 1920,
             screen_height: 1080,
             device_pixel_ratio: 1.0,
@@ -131,7 +131,7 @@ impl Default for FingerprintConfig {
             webgl_noise: true,
             audio_noise: true,
             hardware_concurrency: 8,
-            device_memory_gb: 16,
+            device_memory_gb: 8,
             do_not_track: false,
         }
     }

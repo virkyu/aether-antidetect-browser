@@ -24,7 +24,7 @@ export interface DefaultProfileSettings {
 
 export const DEFAULT_PROFILE_SETTINGS: DefaultProfileSettings = {
   osType: 'windows',
-  browserType: 'brave',
+  browserType: 'chrome',
   folderId: '',
   defaultTags: 'work',
   defaultProxyId: '',
@@ -38,7 +38,7 @@ export const DEFAULT_PROFILE_SETTINGS: DefaultProfileSettings = {
   webglNoise: true,
   audioNoise: true,
   hardwareConcurrency: 8,
-  deviceMemoryGb: 16,
+  deviceMemoryGb: 8,
   bulkDefaultCount: 5,
   bulkNamePrefix: 'Profile',
   bulkAutoDistributeProxies: false,

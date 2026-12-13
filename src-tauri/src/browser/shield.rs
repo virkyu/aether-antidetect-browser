@@ -55,17 +55,80 @@ pub fn parse_languages_list(lang_header: &str) -> Vec<String> {
 pub fn extract_chrome_major(user_agent: &str, fallback_ver: &str) -> String {
     if let Some(idx) = user_agent.find("Chrome/") {
         let rest = &user_agent[idx + 7..];
-        let major = rest.split('.').next().unwrap_or("133").trim();
+        let major = rest.split('.').next().unwrap_or("159").trim();
         if major.chars().all(|c| c.is_ascii_digit()) && !major.is_empty() {
             return major.to_string();
         }
     }
-    let fb = fallback_ver.split('.').next().unwrap_or("133").trim();
+    let fb = fallback_ver.split('.').next().unwrap_or("159").trim();
     if fb.is_empty() {
-        "133".to_string()
+        "159".to_string()
     } else {
         fb.to_string()
     }
+}
+
+/// Chromium Device Memory API strictly buckets values into 0.25, 0.5, 1, 2, 4, or 8 GB.
+/// Emitting 16 or 32 directly exposes JS fingerprint spoofing to anti-bot checks.
+pub fn clamp_device_memory_gb(gb: u32) -> f64 {
+    if gb >= 8 {
+        8.0
+    } else if gb >= 4 {
+        4.0
+    } else if gb >= 2 {
+        2.0
+    } else if gb >= 1 {
+        1.0
+    } else {
+        0.5
+    }
+}
+
+pub fn extract_chrome_full_version(fp: &FingerprintConfig, major: &str) -> String {
+    let trimmed = fp.browser_version.trim();
+    if trimmed.starts_with(&format!("{}.", major)) && trimmed.split('.').count() == 4 {
+        trimmed.to_string()
+    } else {
+        format!("{}.0.0.0", major)
+    }
+}
+
+/// Shared Chromium Client Hints metadata used identically by both HTTP CDP overrides
+/// and MAIN-world `navigator.userAgentData` so Sec-CH-UA headers never disagree with JS.
+pub fn build_user_agent_metadata_value(fp: &FingerprintConfig) -> serde_json::Value {
+    let major = extract_chrome_major(&fp.user_agent, &fp.browser_version);
+    let full_version = extract_chrome_full_version(fp, &major);
+    let brand_name = match fp.browser_type {
+        BrowserType::Edge => "Microsoft Edge",
+        BrowserType::Brave => "Brave",
+        BrowserType::Chrome => "Google Chrome",
+    };
+
+    let (platform, platform_ver, arch) = match fp.os_type {
+        OsType::Windows => ("Windows", "15.0.0", "x86"),
+        OsType::Macos => ("macOS", "14.7.2", "arm"),
+        OsType::Linux => ("Linux", "6.8.0", "x86"),
+    };
+
+    serde_json::json!({
+        "brands": [
+            { "brand": "Not(A:Brand", "version": "99" },
+            { "brand": "Chromium", "version": major },
+            { "brand": brand_name, "version": major }
+        ],
+        "fullVersionList": [
+            { "brand": "Not(A:Brand", "version": "99.0.0.0" },
+            { "brand": "Chromium", "version": full_version },
+            { "brand": brand_name, "version": full_version }
+        ],
+        "platform": platform,
+        "platformVersion": platform_ver,
+        "architecture": arch,
+        "model": "",
+        "mobile": false,
+        "bitness": "64",
+        "wow64": false
+    })
 }
 
 pub fn deterministic_webgl_profile(os_type: &OsType, seed: u32) -> (&'static str, &'static str) {
@@ -152,6 +215,10 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
         "default"
     };
 
+    let clamped_memory = clamp_device_memory_gb(fp.device_memory_gb);
+    let ua_meta = build_user_agent_metadata_value(fp);
+    let ua_full_version = extract_chrome_full_version(fp, &major);
+
     let cfg_json = serde_json::json!({
         "seed": seed,
         "userAgent": fp.user_agent,
@@ -160,12 +227,14 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
         "uaPlatformVer": ua_platform_ver,
         "uaArch": ua_arch,
         "uaMajor": major,
-        "uaFullVersion": format!("{}.0.0.0", major),
+        "uaFullVersion": ua_full_version,
         "brandName": brand_name,
+        "brands": ua_meta["brands"],
+        "fullVersionList": ua_meta["fullVersionList"],
         "language": primary_lang,
         "languages": langs,
         "hardwareConcurrency": fp.hardware_concurrency,
-        "deviceMemory": fp.device_memory_gb,
+        "deviceMemory": clamped_memory,
         "doNotTrack": fp.do_not_track,
         "screenWidth": fp.screen_width,
         "screenHeight": fp.screen_height,
@@ -183,9 +252,10 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     format!(
         r#"(() => {{
   'use strict';
-  if (Object.prototype.hasOwnProperty.call(window, '__aetherShieldApplied')) return;
+  const GUARD_SYM = Symbol.for('__v8_ctx_init');
+  if (window[GUARD_SYM]) return;
   try {{
-    Object.defineProperty(window, '__aetherShieldApplied', {{
+    Object.defineProperty(window, GUARD_SYM, {{
       value: true,
       configurable: false,
       enumerable: false,
@@ -195,22 +265,39 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
 
   const CFG = {cfg};
 
-  // Native toString preservation registry
+  // Native toString & Proxy function wrapper registry (avoids .prototype leakage)
   const nativeFnMap = new WeakMap();
   const origToString = Function.prototype.toString;
-  const maskAsNative = (fn, name) => {{
+  const maskAsNative = (implFn, name, origTarget) => {{
+    const label = name || (origTarget && origTarget.name) || (implFn && implFn.name) || '';
+    if (origTarget && typeof origTarget === 'function') {{
+      try {{
+        const wrapped = new Proxy(origTarget, {{
+          apply(_target, thisArg, args) {{
+            return implFn.apply(thisArg, args);
+          }}
+        }});
+        nativeFnMap.set(wrapped, `function ${{label}}() {{ [native code] }}`);
+        return wrapped;
+      }} catch (_) {{}}
+    }}
     try {{
-      nativeFnMap.set(fn, `function ${{name || fn.name || ''}}() {{ [native code] }}`);
+      if (label && typeof implFn === 'function') {{
+        Object.defineProperty(implFn, 'name', {{ value: label, configurable: true }});
+      }}
+      nativeFnMap.set(implFn, `function ${{label}}() {{ [native code] }}`);
     }} catch (_) {{}}
-    return fn;
+    return implFn;
   }};
 
-  const patchedToString = function toString() {{
-    if (nativeFnMap.has(this)) {{
-      return nativeFnMap.get(this);
+  const patchedToString = new Proxy(origToString, {{
+    apply(target, thisArg, args) {{
+      if (nativeFnMap.has(thisArg)) {{
+        return nativeFnMap.get(thisArg);
+      }}
+      return Reflect.apply(target, thisArg, args);
     }}
-    return origToString.call(this);
-  }};
+  }});
   nativeFnMap.set(patchedToString, 'function toString() {{ [native code] }}');
   try {{
     Function.prototype.toString = patchedToString;
@@ -219,10 +306,12 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
   const defGetter = (target, prop, getter) => {{
     if (!target) return;
     try {{
-      const fn = maskAsNative(getter, `get ${{prop}}`);
+      const existing = Object.getOwnPropertyDescriptor(target, prop);
+      const origGet = existing && typeof existing.get === 'function' ? existing.get : null;
+      const fn = maskAsNative(getter, `get ${{prop}}`, origGet);
       Object.defineProperty(target, prop, {{
         get: fn,
-        enumerable: true,
+        enumerable: existing ? existing.enumerable : true,
         configurable: true
       }});
     }} catch (_) {{}}
@@ -240,127 +329,168 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     }};
   }};
 
-  // 1. WebDriver & Automation scrubbing
+  // 1. Navigator spoofing — only wrap properties that do not already match native C++/CDP values
   try {{
     const navProto = Navigator.prototype;
-    defGetter(navProto, 'webdriver', () => false);
-    defGetter(navProto, 'userAgent', () => CFG.userAgent);
-    defGetter(navProto, 'appVersion', () => CFG.userAgent.replace(/^Mozilla\//, ''));
-    defGetter(navProto, 'platform', () => CFG.platform);
-    defGetter(navProto, 'language', () => CFG.language);
-    defGetter(navProto, 'languages', () => Object.freeze([...CFG.languages]));
-    defGetter(navProto, 'hardwareConcurrency', () => CFG.hardwareConcurrency);
-    defGetter(navProto, 'deviceMemory', () => CFG.deviceMemory);
-    defGetter(navProto, 'doNotTrack', () => (CFG.doNotTrack ? '1' : null));
-    defGetter(navProto, 'vendor', () => 'Google Inc.');
+    if (navigator.webdriver) {{
+      defGetter(navProto, 'webdriver', () => false);
+    }}
+    if (navigator.userAgent !== CFG.userAgent) {{
+      defGetter(navProto, 'userAgent', () => CFG.userAgent);
+      defGetter(navProto, 'appVersion', () => CFG.userAgent.replace(/^Mozilla\//, ''));
+    }}
+    if (navigator.platform !== CFG.platform) {{
+      defGetter(navProto, 'platform', () => CFG.platform);
+    }}
+    if (navigator.language !== CFG.language) {{
+      defGetter(navProto, 'language', () => CFG.language);
+    }}
+    if (!Array.isArray(navigator.languages) || navigator.languages.join(',') !== CFG.languages.join(',')) {{
+      defGetter(navProto, 'languages', () => Object.freeze([...CFG.languages]));
+    }}
+    if (navigator.hardwareConcurrency !== CFG.hardwareConcurrency) {{
+      defGetter(navProto, 'hardwareConcurrency', () => CFG.hardwareConcurrency);
+    }}
+    if (navigator.deviceMemory !== CFG.deviceMemory) {{
+      defGetter(navProto, 'deviceMemory', () => CFG.deviceMemory);
+    }}
+    const expectedDnt = CFG.doNotTrack ? '1' : null;
+    if (navigator.doNotTrack !== expectedDnt) {{
+      defGetter(navProto, 'doNotTrack', () => expectedDnt);
+    }}
+    if (navigator.vendor !== 'Google Inc.') {{
+      defGetter(navProto, 'vendor', () => 'Google Inc.');
+    }}
 
-    const brands = [
-      {{ brand: 'Not(A:Brand', version: '99' }},
-      {{ brand: 'Chromium', version: CFG.uaMajor }},
-      {{ brand: CFG.brandName, version: CFG.uaMajor }}
-    ];
-    const fullVersionList = [
-      {{ brand: 'Not(A:Brand', version: '99.0.0.0' }},
-      {{ brand: 'Chromium', version: CFG.uaFullVersion }},
-      {{ brand: CFG.brandName, version: CFG.uaFullVersion }}
-    ];
-    const uaDataObj = {{
-      brands,
-      mobile: false,
-      platform: CFG.uaPlatform,
-      getHighEntropyValues: maskAsNative(async (hints) => {{
-        const res = {{ brands, mobile: false, platform: CFG.uaPlatform }};
-        if (Array.isArray(hints)) {{
-          if (hints.includes('architecture')) res.architecture = CFG.uaArch;
-          if (hints.includes('bitness')) res.bitness = '64';
-          if (hints.includes('model')) res.model = '';
-          if (hints.includes('platformVersion')) res.platformVersion = CFG.uaPlatformVer;
-          if (hints.includes('uaFullVersion')) res.uaFullVersion = CFG.uaFullVersion;
-          if (hints.includes('fullVersionList')) res.fullVersionList = fullVersionList;
-          if (hints.includes('wow64')) res.wow64 = false;
+    const brands = CFG.brands;
+    const fullVersionList = CFG.fullVersionList;
+    const existingUad = navigator.userAgentData;
+    const uadAlreadyAligned = Boolean(
+      existingUad &&
+      existingUad.platform === CFG.uaPlatform &&
+      Array.isArray(existingUad.brands) &&
+      existingUad.brands.some((b) => b && b.brand === CFG.brandName && b.version === CFG.uaMajor)
+    );
+    if (!uadAlreadyAligned) {{
+      const uadProto = window.NavigatorUAData ? window.NavigatorUAData.prototype : Object.prototype;
+      const uaDataObj = Object.create(uadProto);
+      const nativeGetHighEntropy = uadProto && typeof uadProto.getHighEntropyValues === 'function'
+        ? uadProto.getHighEntropyValues
+        : null;
+      const nativeToJson = uadProto && typeof uadProto.toJSON === 'function'
+        ? uadProto.toJSON
+        : null;
+      Object.defineProperties(uaDataObj, {{
+        brands: {{ value: Object.freeze(brands.map((b) => Object.freeze({{ ...b }}))), enumerable: true }},
+        mobile: {{ value: false, enumerable: true }},
+        platform: {{ value: CFG.uaPlatform, enumerable: true }},
+        getHighEntropyValues: {{
+          value: maskAsNative(async (hints) => {{
+            const res = {{ brands, mobile: false, platform: CFG.uaPlatform }};
+            if (Array.isArray(hints)) {{
+              if (hints.includes('architecture')) res.architecture = CFG.uaArch;
+              if (hints.includes('bitness')) res.bitness = '64';
+              if (hints.includes('model')) res.model = '';
+              if (hints.includes('platformVersion')) res.platformVersion = CFG.uaPlatformVer;
+              if (hints.includes('uaFullVersion')) res.uaFullVersion = CFG.uaFullVersion;
+              if (hints.includes('fullVersionList')) res.fullVersionList = fullVersionList;
+              if (hints.includes('wow64')) res.wow64 = false;
+              if (hints.includes('formFactors')) res.formFactors = ['Desktop'];
+            }}
+            return res;
+          }}, 'getHighEntropyValues', nativeGetHighEntropy),
+          enumerable: true
+        }},
+        toJSON: {{
+          value: maskAsNative(() => ({{ brands, mobile: false, platform: CFG.uaPlatform }}), 'toJSON', nativeToJson),
+          enumerable: true
         }}
-        return res;
-      }}, 'getHighEntropyValues'),
-      toJSON: maskAsNative(() => ({{ brands, mobile: false, platform: CFG.uaPlatform }}), 'toJSON')
-    }};
-    defGetter(navProto, 'userAgentData', () => uaDataObj);
+      }});
+      defGetter(navProto, 'userAgentData', () => uaDataObj);
+    }}
   }} catch (_) {{}}
 
-  // 2. Screen & DevicePixelRatio consistency
+  // 2. Screen & DevicePixelRatio consistency (only patch when mismatched)
   try {{
     const scrProto = Screen.prototype;
     const availH = Math.max(400, CFG.screenHeight - (CFG.uaPlatform === 'Windows' ? 40 : 28));
-    defGetter(scrProto, 'width', () => CFG.screenWidth);
-    defGetter(scrProto, 'height', () => CFG.screenHeight);
-    defGetter(scrProto, 'availWidth', () => CFG.screenWidth);
-    defGetter(scrProto, 'availHeight', () => availH);
-    defGetter(scrProto, 'availLeft', () => 0);
-    defGetter(scrProto, 'availTop', () => (CFG.uaPlatform === 'macOS' ? 28 : 0));
-    defGetter(scrProto, 'colorDepth', () => 24);
-    defGetter(scrProto, 'pixelDepth', () => 24);
-    if (CFG.dpr > 0) {{
+    if (screen.width !== CFG.screenWidth || screen.height !== CFG.screenHeight) {{
+      defGetter(scrProto, 'width', () => CFG.screenWidth);
+      defGetter(scrProto, 'height', () => CFG.screenHeight);
+      defGetter(scrProto, 'availWidth', () => CFG.screenWidth);
+      defGetter(scrProto, 'availHeight', () => availH);
+      defGetter(scrProto, 'availLeft', () => 0);
+      defGetter(scrProto, 'availTop', () => (CFG.uaPlatform === 'macOS' ? 28 : 0));
+      defGetter(scrProto, 'colorDepth', () => 24);
+      defGetter(scrProto, 'pixelDepth', () => 24);
+    }}
+    if (CFG.dpr > 0 && Math.abs((window.devicePixelRatio || 1) - CFG.dpr) > 0.01) {{
       defGetter(window, 'devicePixelRatio', () => CFG.dpr);
     }}
   }} catch (_) {{}}
 
-  // 3. Deterministic Canvas 2D Noise / Block
+  // 3. Deterministic Canvas 2D Noise / Block (alpha-safe & OffscreenCanvas synced)
   if (CFG.canvasMode !== 'off') {{
     try {{
-      const shiftCanvasPixels = (ctx, w, h) => {{
-        if (!ctx || w <= 0 || h <= 0) return;
-        const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-        const img = origGetImageData.call(ctx, 0, 0, w, h);
-        const data = img.data;
+      const twoDCanvases = new WeakSet();
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = maskAsNative(function getContext(kind) {{
+        const ctx = origGetContext.apply(this, arguments);
+        if (ctx && kind === '2d') {{
+          twoDCanvases.add(this);
+        }}
+        return ctx;
+      }}, 'getContext', origGetContext);
+
+      const applyDeterministicNoise = (data, w, h) => {{
+        if (!data || w < 4 || h < 4) return;
         if (CFG.canvasMode === 'block') {{
           data.fill(0);
-          ctx.putImageData(img, 0, 0);
           return;
         }}
         const rand = makePrng(CFG.seed ^ (w * 73856093) ^ (h * 19349663));
         const totalPixels = w * h;
-        const samples = Math.min(6, Math.max(1, Math.floor(totalPixels / 16)));
-        for (let i = 0; i < samples; i++) {{
+        const targetCount = Math.min(6, Math.max(1, Math.floor(totalPixels / 16)));
+        let modified = 0;
+        let attempts = 0;
+        while (modified < targetCount && attempts < 24) {{
+          attempts++;
           const px = Math.floor(rand() * totalPixels);
           const idx = px * 4;
           const ch = Math.floor(rand() * 3);
           const delta = rand() > 0.5 ? 1 : -1;
+          // Skip transparent/near-transparent pixels to avoid premultiplied-alpha mismatch traps
+          if (data[idx + 3] < 20) continue;
           const cur = data[idx + ch];
           data[idx + ch] = cur === 0 ? 1 : cur === 255 ? 254 : cur + delta;
+          modified++;
         }}
-        ctx.putImageData(img, 0, 0);
       }};
 
       const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-      CanvasRenderingContext2D.prototype.getImageData = maskAsNative(function getImageData(sx, sy, sw, sh, settings) {{
+      const shiftCanvasPixels = (ctx, w, h) => {{
+        if (!ctx || w < 4 || h < 4) return;
+        const img = origGetImageData.call(ctx, 0, 0, w, h);
+        applyDeterministicNoise(img.data, w, h);
+        ctx.putImageData(img, 0, 0);
+      }};
+
+      CanvasRenderingContext2D.prototype.getImageData = maskAsNative(function getImageData() {{
         const img = origGetImageData.apply(this, arguments);
         try {{
-          if (CFG.canvasMode === 'block') {{
-            img.data.fill(0);
-          }} else {{
-            const rand = makePrng(CFG.seed ^ (img.width * 73856093) ^ (img.height * 19349663));
-            const totalPixels = img.width * img.height;
-            const samples = Math.min(6, Math.max(1, Math.floor(totalPixels / 16)));
-            for (let i = 0; i < samples; i++) {{
-              const px = Math.floor(rand() * totalPixels);
-              const idx = px * 4;
-              const ch = Math.floor(rand() * 3);
-              const delta = rand() > 0.5 ? 1 : -1;
-              const cur = img.data[idx + ch];
-              img.data[idx + ch] = cur === 0 ? 1 : cur === 255 ? 254 : cur + delta;
-            }}
-          }}
+          applyDeterministicNoise(img.data, img.width, img.height);
         }} catch (_) {{}}
         return img;
-      }}, 'getImageData');
+      }}, 'getImageData', origGetImageData);
 
       const cloneWithNoise = (sourceCanvas) => {{
         const w = sourceCanvas.width;
         const h = sourceCanvas.height;
-        if (!w || !h) return sourceCanvas;
+        if (w < 4 || h < 4) return sourceCanvas;
         const clone = document.createElement('canvas');
         clone.width = w;
         clone.height = h;
-        const cctx = clone.getContext('2d');
+        const cctx = origGetContext.call(clone, '2d');
         if (!cctx) return sourceCanvas;
         cctx.drawImage(sourceCanvas, 0, 0);
         shiftCanvasPixels(cctx, w, h);
@@ -370,24 +500,56 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
       const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
       HTMLCanvasElement.prototype.toDataURL = maskAsNative(function toDataURL() {{
         try {{
-          if (this.getContext('2d') && this.width > 0 && this.height > 0) {{
+          if (twoDCanvases.has(this) && this.width >= 4 && this.height >= 4) {{
             const c = cloneWithNoise(this);
             return origToDataURL.apply(c, arguments);
           }}
         }} catch (_) {{}}
         return origToDataURL.apply(this, arguments);
-      }}, 'toDataURL');
+      }}, 'toDataURL', origToDataURL);
 
       const origToBlob = HTMLCanvasElement.prototype.toBlob;
       HTMLCanvasElement.prototype.toBlob = maskAsNative(function toBlob(callback, type, quality) {{
         try {{
-          if (this.getContext('2d') && this.width > 0 && this.height > 0) {{
+          if (twoDCanvases.has(this) && this.width >= 4 && this.height >= 4) {{
             const c = cloneWithNoise(this);
             return origToBlob.call(c, callback, type, quality);
           }}
         }} catch (_) {{}}
         return origToBlob.apply(this, arguments);
-      }}, 'toBlob');
+      }}, 'toBlob', origToBlob);
+
+      // Sync OffscreenCanvas behavior with main 2D canvas
+      if (window.OffscreenCanvasRenderingContext2D && OffscreenCanvasRenderingContext2D.prototype.getImageData) {{
+        const origOffGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+        OffscreenCanvasRenderingContext2D.prototype.getImageData = maskAsNative(function getImageData() {{
+          const img = origOffGetImg.apply(this, arguments);
+          try {{
+            applyDeterministicNoise(img.data, img.width, img.height);
+          }} catch (_) {{}}
+          return img;
+        }}, 'getImageData', origOffGetImg);
+      }}
+      if (window.OffscreenCanvas && OffscreenCanvas.prototype.convertToBlob) {{
+        const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
+        OffscreenCanvas.prototype.convertToBlob = maskAsNative(function convertToBlob() {{
+          try {{
+            if (this.width >= 4 && this.height >= 4) {{
+              const ctx = this.getContext('2d');
+              if (ctx) {{
+                const offImg = OffscreenCanvasRenderingContext2D.prototype.getImageData.call(ctx, 0, 0, this.width, this.height);
+                const tmp = new OffscreenCanvas(this.width, this.height);
+                const tctx = tmp.getContext('2d');
+                if (tctx) {{
+                  tctx.putImageData(offImg, 0, 0);
+                  return origConvertToBlob.apply(tmp, arguments);
+                }}
+              }}
+            }}
+          }} catch (_) {{}}
+          return origConvertToBlob.apply(this, arguments);
+        }}, 'convertToBlob', origConvertToBlob);
+      }}
     }} catch (_) {{}}
   }}
 
@@ -400,7 +562,7 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
         if (pname === 37445) return CFG.webglVendor;
         if (pname === 37446) return CFG.webglRenderer;
         return origGetParam.apply(this, arguments);
-      }}, 'getParameter');
+      }}, 'getParameter', origGetParam);
     }};
     patchWebGL(window.WebGLRenderingContext);
     patchWebGL(window.WebGL2RenderingContext);
@@ -422,7 +584,7 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
           }}
         }}
         return arr;
-      }}, 'getChannelData');
+      }}, 'getChannelData', origGetChannelData);
 
       if (window.AnalyserNode && AnalyserNode.prototype.getFloatFrequencyData) {{
         const origFreq = AnalyserNode.prototype.getFloatFrequencyData;
@@ -434,7 +596,7 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
               arr[i] += (rand() - 0.5) * 1e-5;
             }}
           }}
-        }}, 'getFloatFrequencyData');
+        }}, 'getFloatFrequencyData', origFreq);
       }}
     }} catch (_) {{}}
   }}
@@ -471,63 +633,62 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
           .join('\r\n');
       }};
 
-      const WrappedRTC = maskAsNative(function RTCPeerConnection(rtcConfig, mediaConstraints) {{
-        const cleanCfg = rtcConfig && typeof rtcConfig === 'object'
-          ? {{ ...rtcConfig, iceTransportPolicy: 'relay' }}
-          : rtcConfig;
-        const pc = new OrigRTC(cleanCfg, mediaConstraints);
+      const WrappedRTC = new Proxy(OrigRTC, {{
+        construct(Target, args, newTarget) {{
+          const pc = Reflect.construct(Target, args, newTarget);
 
-        const origAddListener = pc.addEventListener.bind(pc);
-        pc.addEventListener = maskAsNative(function addEventListener(type, listener, options) {{
-          if (type === 'icecandidate' && typeof listener === 'function') {{
-            const wrappedListener = function(ev) {{
-              if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) {{
-                return;
-              }}
-              return listener.call(this, ev);
-            }};
-            return origAddListener(type, wrappedListener, options);
-          }}
-          return origAddListener(type, listener, options);
-        }}, 'addEventListener');
-
-        const iceDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'onicecandidate');
-        let userOnIce = null;
-        Object.defineProperty(pc, 'onicecandidate', {{
-          get: () => userOnIce,
-          set: (fn) => {{
-            userOnIce = fn;
-            if (iceDesc && typeof iceDesc.set === 'function') {{
-              iceDesc.set.call(pc, (ev) => {{
-                if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) return;
-                if (typeof userOnIce === 'function') userOnIce.call(pc, ev);
-              }});
+          const origAddListener = pc.addEventListener.bind(pc);
+          pc.addEventListener = maskAsNative(function addEventListener(type, listener, options) {{
+            if (type === 'icecandidate' && typeof listener === 'function') {{
+              const wrappedListener = function(ev) {{
+                if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) {{
+                  return;
+                }}
+                return listener.call(this, ev);
+              }};
+              return origAddListener(type, wrappedListener, options);
             }}
-          }},
-          configurable: true
-        }});
+            return origAddListener(type, listener, options);
+          }}, 'addEventListener', pc.addEventListener);
 
-        const origLocalDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'localDescription');
-        if (origLocalDesc && typeof origLocalDesc.get === 'function') {{
-          Object.defineProperty(pc, 'localDescription', {{
-            get: () => {{
-              const desc = origLocalDesc.get.call(pc);
-              return desc && desc.sdp ? {{ type: desc.type, sdp: scrubSdp(desc.sdp) }} : desc;
+          const iceDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'onicecandidate');
+          let userOnIce = null;
+          Object.defineProperty(pc, 'onicecandidate', {{
+            get: () => userOnIce,
+            set: (fn) => {{
+              userOnIce = fn;
+              if (iceDesc && typeof iceDesc.set === 'function') {{
+                iceDesc.set.call(pc, (ev) => {{
+                  if (ev && ev.candidate && isPrivateOrLocalCandidate(ev.candidate.candidate)) return;
+                  if (typeof userOnIce === 'function') userOnIce.call(pc, ev);
+                }});
+              }}
             }},
             configurable: true
           }});
+
+          const origLocalDesc = Object.getOwnPropertyDescriptor(OrigRTC.prototype, 'localDescription');
+          if (origLocalDesc && typeof origLocalDesc.get === 'function') {{
+            Object.defineProperty(pc, 'localDescription', {{
+              get: () => {{
+                const desc = origLocalDesc.get.call(pc);
+                return desc && desc.sdp ? {{ type: desc.type, sdp: scrubSdp(desc.sdp) }} : desc;
+              }},
+              configurable: true
+            }});
+          }}
+
+          const origCreateOffer = pc.createOffer.bind(pc);
+          pc.createOffer = maskAsNative(async function createOffer() {{
+            const offer = await origCreateOffer.apply(this, arguments);
+            return offer && offer.sdp ? {{ type: offer.type, sdp: scrubSdp(offer.sdp) }} : offer;
+          }}, 'createOffer', pc.createOffer);
+
+          return pc;
         }}
+      }});
+      nativeFnMap.set(WrappedRTC, 'function RTCPeerConnection() {{ [native code] }}');
 
-        const origCreateOffer = pc.createOffer.bind(pc);
-        pc.createOffer = maskAsNative(async function createOffer() {{
-          const offer = await origCreateOffer.apply(this, arguments);
-          return offer && offer.sdp ? {{ type: offer.type, sdp: scrubSdp(offer.sdp) }} : offer;
-        }}, 'createOffer');
-
-        return pc;
-      }}, 'RTCPeerConnection');
-
-      WrappedRTC.prototype = OrigRTC.prototype;
       window.RTCPeerConnection = WrappedRTC;
       if ('webkitRTCPeerConnection' in window) {{
         window.webkitRTCPeerConnection = WrappedRTC;
@@ -535,45 +696,19 @@ pub fn generate_spoof_js(profile_id: &str, fp: &FingerprintConfig, proxy_active:
     }} catch (_) {{}}
   }}
 
-  // 7. Geolocation policy enforcement
+  // 7. Geolocation policy enforcement (CDP handles C++ coordinates for manual; wrap block fallback)
   if (CFG.geolocation && CFG.geolocation.mode === 'block' && navigator.geolocation) {{
     try {{
       const errDenied = {{ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }};
+      const origGet = navigator.geolocation.getCurrentPosition;
+      const origWatch = navigator.geolocation.watchPosition;
       navigator.geolocation.getCurrentPosition = maskAsNative((_, err) => {{
         if (typeof err === 'function') setTimeout(() => err(errDenied), 15);
-      }}, 'getCurrentPosition');
+      }}, 'getCurrentPosition', origGet);
       navigator.geolocation.watchPosition = maskAsNative((_, err) => {{
         if (typeof err === 'function') setTimeout(() => err(errDenied), 15);
         return 0;
-      }}, 'watchPosition');
-    }} catch (_) {{}}
-  }} else if (
-    CFG.geolocation &&
-    CFG.geolocation.mode === 'manual' &&
-    typeof CFG.geolocation.latitude === 'number' &&
-    typeof CFG.geolocation.longitude === 'number' &&
-    navigator.geolocation
-  ) {{
-    try {{
-      const fakePos = () => ({{
-        coords: {{
-          latitude: CFG.geolocation.latitude,
-          longitude: CFG.geolocation.longitude,
-          accuracy: CFG.geolocation.accuracy || 45,
-          altitude: null,
-          altitudeAccuracy: null,
-          heading: null,
-          speed: null
-        }},
-        timestamp: Date.now()
-      }});
-      navigator.geolocation.getCurrentPosition = maskAsNative((ok) => {{
-        if (typeof ok === 'function') setTimeout(() => ok(fakePos()), 15);
-      }}, 'getCurrentPosition');
-      navigator.geolocation.watchPosition = maskAsNative((ok) => {{
-        if (typeof ok === 'function') setTimeout(() => ok(fakePos()), 15);
-        return 1;
-      }}, 'watchPosition');
+      }}, 'watchPosition', origWatch);
     }} catch (_) {{}}
   }}
 }})();"#,
@@ -614,7 +749,9 @@ pub async fn create_shield_extension(
       "js": ["spoof.js"],
       "run_at": "document_start",
       "world": "MAIN",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
     },
     {
       "matches": ["http://*/*", "https://*/*"],
@@ -1021,7 +1158,9 @@ fetchIpState();
       "js": ["spoof.js"],
       "run_at": "document_start",
       "world": "MAIN",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
     }
   ]
 }"#;

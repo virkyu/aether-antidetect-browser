@@ -12,8 +12,10 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use crate::browser::cookies::{
     cookies_from_cdp_response, take_pending_cookies, to_cdp_cookie_param, BrowserCookie,
 };
-use crate::browser::shield::{extract_chrome_major, generate_spoof_js, primary_locale};
-use crate::models::{BrowserType, FingerprintConfig, OsType};
+use crate::browser::shield::{
+    build_user_agent_metadata_value, generate_spoof_js, primary_locale,
+};
+use crate::models::{FingerprintConfig, OsType};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +49,7 @@ pub fn normalize_navigation_url(raw: &str) -> Result<String, String> {
 
 enum CdpCommand {
     OpenTab(String),
+    UpdateGeo(FingerprintConfig),
     Call {
         method: String,
         params: Value,
@@ -68,6 +71,10 @@ impl CdpCommandSender {
 
     pub fn open_tab(&self, url: &str) {
         let _ = self.tx.send(CdpCommand::OpenTab(url.to_string()));
+    }
+
+    pub fn update_geo(&self, fp: FingerprintConfig) {
+        let _ = self.tx.send(CdpCommand::UpdateGeo(fp));
     }
 
     async fn call_raw(
@@ -251,42 +258,6 @@ impl Drop for CdpSupervisorHandle {
     }
 }
 
-fn build_user_agent_metadata(fp: &FingerprintConfig) -> Value {
-    let major = extract_chrome_major(&fp.user_agent, &fp.browser_version);
-    let full_version = format!("{}.0.0.0", major);
-    let brand_name = match fp.browser_type {
-        BrowserType::Edge => "Microsoft Edge",
-        BrowserType::Brave => "Brave",
-        BrowserType::Chrome => "Google Chrome",
-    };
-
-    let (platform, platform_ver, arch) = match fp.os_type {
-        OsType::Windows => ("Windows", "15.0.0", "x86"),
-        OsType::Macos => ("macOS", "14.7.2", "arm"),
-        OsType::Linux => ("Linux", "6.8.0", "x86"),
-    };
-
-    json!({
-        "brands": [
-            { "brand": "Not(A:Brand", "version": major },
-            { "brand": "Chromium", "version": major },
-            { "brand": brand_name, "version": major }
-        ],
-        "fullVersionList": [
-            { "brand": "Not(A:Brand", "version": full_version },
-            { "brand": "Chromium", "version": full_version },
-            { "brand": brand_name, "version": full_version }
-        ],
-        "platform": platform,
-        "platformVersion": platform_ver,
-        "architecture": arch,
-        "model": "",
-        "mobile": false,
-        "bitness": "64",
-        "wow64": false
-    })
-}
-
 fn nav_platform_str(os_type: &OsType) -> &'static str {
     match os_type {
         OsType::Windows => "Win32",
@@ -299,7 +270,7 @@ pub fn spawn_cdp_supervisor(
     port: u16,
     profile_id: String,
     profile_dir: PathBuf,
-    fp: FingerprintConfig,
+    mut fp: FingerprintConfig,
     proxy_active: bool,
     start_url: Option<String>,
 ) -> CdpSupervisorHandle {
@@ -348,10 +319,10 @@ pub fn spawn_cdp_supervisor(
             return;
         };
 
-        let spoof_js = generate_spoof_js(&profile_id, &fp, proxy_active);
-        let ua_meta = build_user_agent_metadata(&fp);
-        let nav_platform = nav_platform_str(&fp.os_type);
-        let locale = primary_locale(&fp.language);
+        let mut spoof_js = generate_spoof_js(&profile_id, &fp, proxy_active);
+        let mut ua_meta = build_user_agent_metadata_value(&fp);
+        let mut nav_platform = nav_platform_str(&fp.os_type);
+        let mut locale = primary_locale(&fp.language);
 
         let mut next_id: i64 = 1;
 
@@ -381,6 +352,7 @@ pub fn spawn_cdp_supervisor(
         let mut startup_navigated = false;
         let mut pending_cookies_injected = false;
         let mut active_page_session: Option<String> = None;
+        let mut page_sessions: HashSet<String> = HashSet::new();
         let mut pending_calls: HashMap<i64, oneshot::Sender<Result<Value, String>>> = HashMap::new();
         let mut page_targets: HashSet<String> = HashSet::new();
         let mut saw_any_page = false;
@@ -431,6 +403,27 @@ pub fn spawn_cdp_supervisor(
                             );
                             if ws_stream.send(Message::Text(create_cmd.into())).await.is_err() {
                                 break;
+                            }
+                        }
+                        CdpCommand::UpdateGeo(next_fp) => {
+                            fp = next_fp;
+                            spoof_js = generate_spoof_js(&profile_id, &fp, proxy_active);
+                            ua_meta = build_user_agent_metadata_value(&fp);
+                            nav_platform = nav_platform_str(&fp.os_type);
+                            locale = primary_locale(&fp.language);
+                            for sid in &page_sessions {
+                                let cmds = build_target_spoof_commands(
+                                    &mut next_id,
+                                    sid,
+                                    &fp,
+                                    &ua_meta,
+                                    nav_platform,
+                                    &locale,
+                                    &spoof_js,
+                                );
+                                for c in cmds {
+                                    let _ = ws_stream.send(Message::Text(c.into())).await;
+                                }
                             }
                         }
                         CdpCommand::Call { method, params, use_page_session, reply_tx } => {
@@ -553,8 +546,11 @@ pub fn spawn_cdp_supervisor(
                     }
 
                     if method_name == "Target.detachedFromTarget" {
-                        if val.pointer("/params/sessionId").and_then(|s| s.as_str()) == active_page_session.as_deref() {
-                            active_page_session = None;
+                        if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
+                            page_sessions.remove(sid);
+                            if active_page_session.as_deref() == Some(sid) {
+                                active_page_session = None;
+                            }
                         }
                         continue;
                     }
@@ -571,6 +567,7 @@ pub fn spawn_cdp_supervisor(
                         let target_type = val.pointer("/params/targetInfo/type").and_then(|t| t.as_str());
                         if target_type == Some("page") {
                             if let Some(sid) = val.pointer("/params/sessionId").and_then(|s| s.as_str()) {
+                                page_sessions.insert(sid.to_string());
                                 active_page_session = Some(sid.to_string());
 
                                 // Inject queued cookies before any page loads
